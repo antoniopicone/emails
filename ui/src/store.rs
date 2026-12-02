@@ -688,6 +688,14 @@ impl Store {
         prefetch(vec![id]);
     }
 
+    /// Tick every message in the list on screen, as Select all does in a file manager.
+    pub fn select_all(self) {
+        let ids: Vec<i64> = self.visible().iter().map(|m| m.id).collect();
+        if !ids.is_empty() {
+            self.selected.set(ids);
+        }
+    }
+
     /// Open a message; `mode` extends the selection instead (Ctrl- or Shift-click).
     pub fn select_message(self, id: i64, mode: SelectMode) {
         match mode {

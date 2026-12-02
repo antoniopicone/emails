@@ -98,6 +98,12 @@ fn on_shortcut(store: Store, e: &web_sys::KeyboardEvent) {
     if typing(e.target()) || store.draft.with_untracked(Option::is_some) {
         return;
     }
+    // Select all picks the messages, not the text of the page. Option (Alt) works too,
+    // for keyboards where it sits where Ctrl is expected.
+    if key == "a" && !e.shift_key() && (modifier(e) || e.alt_key()) {
+        e.prevent_default();
+        return store.select_all();
+    }
     let ids = store.targets();
     let open = store.detail.get_untracked();
     if modifier(e) {
