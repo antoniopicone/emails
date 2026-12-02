@@ -38,6 +38,8 @@ jobs:
         with:
           node-version: 22
 
+      # The interface is Rust compiled to WebAssembly and bundled by Trunk (ui/trunk.sh).
+      - run: rustup target add wasm32-unknown-unknown && cargo install trunk --locked
       - run: pnpm install --frozen-lockfile
 
       - run: pnpm tauri build --bundles dmg -- --locked
@@ -74,6 +76,8 @@ jobs:
         with:
           node-version: 22
 
+      # The interface is Rust compiled to WebAssembly and bundled by Trunk (ui/trunk.sh).
+      - run: rustup target add wasm32-unknown-unknown && cargo install trunk --locked
       - run: pnpm install --frozen-lockfile
 
       - run: pnpm tauri build --bundles nsis -- --locked

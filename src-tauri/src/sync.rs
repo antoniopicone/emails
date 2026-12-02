@@ -127,12 +127,13 @@ async fn sync_folder(db: &Db, session: &mut Session, account_id: i64, folder_id:
     let mut done = 0;
     for chunk in new.chunks(HEADER_CHUNK) {
         let fetches = imap::fetch(session, &imap::uid_set(chunk), HEADER_QUERY).await?;
+        // Parse before taking the database: the interface reads through the same lock.
+        let parsed: Vec<(u32, parse::Header, &async_imap::types::Fetch)> =
+            fetches.iter().filter_map(|f| Some((f.uid?, parse::parse_header(f.header().unwrap_or_default()), f))).collect();
         {
             let mut conn = db::lock(db);
             let tx = conn.transaction()?;
-            for f in &fetches {
-                let Some(uid) = f.uid else { continue };
-                let header = parse::parse_header(f.header().unwrap_or_default());
+            for (uid, header, f) in parsed {
                 // A message moved here by the user is already shown; just record its new UID.
                 if let Some(id) = &header.message_id {
                     if db::adopt_placeholder(&tx, folder_id, id, uid)? {

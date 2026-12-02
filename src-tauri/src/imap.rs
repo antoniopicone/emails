@@ -22,11 +22,21 @@ pub type Session = async_imap::Session<Box<dyn IoStream>>;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// One TLS setup for every connection: building the root store parses ~150 certificates,
+/// and a shared config also lets rustls resume sessions with servers it has seen.
+fn tls_connector() -> TlsConnector {
+    static CONNECTOR: std::sync::OnceLock<TlsConnector> = std::sync::OnceLock::new();
+    CONNECTOR
+        .get_or_init(|| {
+            let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            TlsConnector::from(Arc::new(ClientConfig::builder().with_root_certificates(roots).with_no_client_auth()))
+        })
+        .clone()
+}
+
 pub(crate) async fn tls(host: &str, tcp: TcpStream) -> Result<Box<dyn IoStream>> {
-    let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let config = ClientConfig::builder().with_root_certificates(roots).with_no_client_auth();
-    let name = rustls_pki_types::ServerName::try_from(host.to_string())?;
-    Ok(Box::new(TlsConnector::from(Arc::new(config)).connect(name, tcp).await?))
+    let name = rustls_pki_types::ServerName::try_from(host.trim().to_string())?;
+    Ok(Box::new(tls_connector().connect(name, tcp).await?))
 }
 
 struct XOAuth2(String);

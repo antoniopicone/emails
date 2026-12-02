@@ -163,6 +163,19 @@ pub fn keep_only_folders(conn: &Connection, account_id: i64, keep: &[i64]) -> Re
     Ok(())
 }
 
+/// Unread messages in the inboxes of all accounts, snoozed ones left out: the number a
+/// status bar shows (see status.rs).
+pub fn inbox_unread(conn: &Connection, now: i64) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT count(*) FROM messages m
+          WHERE m.unread = 1 AND (m.snoozed_until IS NULL OR m.snoozed_until <= ?1)
+            AND EXISTS (SELECT 1 FROM message_folders mf JOIN folders f ON f.id = mf.folder_id
+                         WHERE mf.message_id = m.id AND f.role = 'inbox')",
+        [now],
+        |r| r.get(0),
+    )?)
+}
+
 pub fn list_folders(conn: &Connection) -> Result<Vec<Folder>> {
     let mut stmt = conn.prepare(
         "SELECT f.id, f.account_id, f.name, f.role, f.favorite,
@@ -995,6 +1008,28 @@ mod tests {
         for _ in 0..count {
             conn.execute("INSERT INTO messages (account_id, date, auth) VALUES (?1, 0, ?2)", params![account, format!("id={server};dmarc=pass")]).unwrap();
         }
+    }
+
+    #[test]
+    fn the_status_count_is_unread_inbox_mail_only() {
+        let conn = crate::store::open_in_memory().unwrap();
+        let account = insert_account(&conn, "ann@example.test", "Ann", "imap", &AccountSettings::default()).unwrap();
+        let inbox = upsert_folder(&conn, account, "INBOX", "Inbox", "inbox").unwrap();
+        let junk = upsert_folder(&conn, account, "Junk", "Junk", "junk").unwrap();
+        let header = crate::parse::Header::default();
+        let mut uid = 0;
+        let mut add = |folder: i64, unread: bool| {
+            uid += 1;
+            insert_message(&conn, &NewMessage { account_id: account, folder_id: folder, uid: Some(uid), header: &header, fallback_date: 0, size: 1, unread, flagged: false }).unwrap()
+        };
+        add(inbox, true);
+        add(inbox, true);
+        add(inbox, false);
+        add(junk, true);
+        let snoozed = add(inbox, true);
+        set_snooze(&conn, snoozed, Some(1_000)).unwrap();
+        assert_eq!(inbox_unread(&conn, 500).unwrap(), 2, "read, junk and snoozed mail are left out");
+        assert_eq!(inbox_unread(&conn, 1_000).unwrap(), 3, "a snooze that has ended counts again");
     }
 
     #[test]

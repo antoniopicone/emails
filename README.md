@@ -6,8 +6,8 @@
 
 A modern, fast, privacy-first email client that keeps your mail on your computer.
 Free and open source, for [Linux, Windows and macOS](https://openwren.app/download/).
-It is built with **Rust** (the engine: sync, search, encryption) and **React**
-(the interface), which makes it small and fast: a 14 MB download that starts in
+It is built entirely in **Rust**: the engine (sync, search, encryption) and the
+interface (Leptos, compiled to WebAssembly), which makes it small and fast: a 14 MB download that starts in
 about half a second.
 
 Gmail, Outlook and any IMAP account, one inbox for all of them, search that reaches back
@@ -15,8 +15,6 @@ years, and protection against trackers and phishing built in.
 
 **If you like it, please star it.** It is the simplest way to help the project
 get found.
-If you rely on it, you can also [sponsor it](https://github.com/sponsors/VinceGHER):
-it keeps OpenWren free and maintained.
 
 <a href="https://www.star-history.com/?repos=vincegher%2Fopenwren&type=date&legend=top-left">
  <picture>
@@ -70,7 +68,7 @@ steps, with copy buttons, are on the [download page](https://openwren.app/downlo
 ### Linux
 
 The apt and dnf repositories deliver updates through your normal system
-updates, and OpenWren tells you when a new version is out.
+updates.
 
 **Debian, Ubuntu and derivatives**
 
@@ -113,8 +111,6 @@ For 64-bit Windows 10 and 11. Tested on Windows 11.
 3. Follow the installer. It installs for your user only and needs no
    administrator rights.
 
-OpenWren tells you when a new version is out and installs it for you.
-
 ### macOS
 
 For all Macs, Apple silicon and Intel, with macOS 11 or later. Tested on
@@ -130,25 +126,24 @@ macOS 14 with an Intel processor; not yet tried on Apple silicon.
 xattr -cr /Applications/OpenWren.app
 ```
 
-OpenWren tells you when a new version is out and installs it for you.
-
 Checksums of the Windows and macOS files:
 [SHA256SUMS](https://packages.openwren.app/latest/SHA256SUMS).
 
 ### Build from source
 
-On Linux you need Node.js 22 or later with pnpm, Rust 1.77 or later, and Tauri's Linux libraries:
+On Linux you need Rust from [rustup](https://rustup.rs) with the WebAssembly target, Trunk, the Tauri command line, and Tauri's Linux libraries:
 
 ```bash
 sudo apt install -y rustc cargo libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev pkg-config
 ```
 
 ```bash
-pnpm install
+rustup target add wasm32-unknown-unknown
+cargo install --locked trunk tauri-cli
 ```
 
 ```bash
-pnpm tauri build --bundles deb
+cargo tauri build --bundles deb
 ```
 
 The package lands in `src-tauri/target/release/bundle/deb/`. To add the app to
@@ -268,7 +263,7 @@ Archive, delete and snooze are one click. Move by menu or by dragging onto a fol
 
 **Private, and you can check**
 
-Mail is stored in an encrypted database; passwords stay in the system keyring. Every protection has a switch, and the two requests OpenWren makes for itself, the daily usage count and the check for a new version, can both be switched off.
+Mail is stored in an encrypted database; passwords stay in the system keyring. Every protection has a switch, and the app never contacts the project: no usage count, no update check.
 
 </td>
 </tr>
@@ -290,17 +285,8 @@ OpenWren has no server of its own that sees your mail. It talks to your mail
 servers, and to nobody else unless you ask (showing remote images, signing in
 with Google, unsubscribing).
 
-Two requests go to the project itself, both set in Settings → Privacy:
-
-- **Anonymous usage count**, only if you choose it. Once a day the app sends
-  one request so the project can count how many people use it. It carries the
-  app version, the kind of package and system, and nothing that identifies you;
-  the server keeps only totals. The welcome screen asks, with neither answer
-  picked in advance, and nothing is sent until you say yes.
-- **Looking for a new version**, on unless switched off. A few times a day the app downloads one small
-  public file from `packages.openwren.app` that names the newest version. The
-  request carries nothing about you or your computer, not even the version you
-  have.
+Nothing goes to the project itself: there is no usage count and no check for
+new versions.
 
 Every request the app makes is listed in [PRIVACY.md](PRIVACY.md).
 
@@ -312,7 +298,7 @@ Every request the app makes is listed in [PRIVACY.md](PRIVACY.md).
 | **Tauri 2** | The window, using the system's WebKitGTK | No bundled browser engine, so the download is about 14 MB |
 | **SQLite + SQLCipher + FTS5** | Local storage, encrypted, with full-text search | One file, no database server, search that stays quick on large mailboxes |
 | **tokio, async-imap, lettre, mail-parser, ammonia, rustls, keyring** | Mail protocols, parsing, HTML cleaning, TLS, credentials | Small, focused Rust libraries |
-| **React 19, TypeScript, Vite, Tailwind CSS 4, zustand, TipTap** | The interface | Quick to build and change |
+| **Leptos, WebAssembly, Trunk** | The interface, in Rust, with fine-grained updates | One language end to end, typed calls to the engine, no JavaScript dependencies |
 
 ## How it works
 
@@ -331,9 +317,11 @@ Mail HTML is sanitised in Rust, then shown in a sandboxed frame with scripts off
 and network access blocked until you choose "Show images".
 
 ```
-src/                 interface (React, TypeScript)
-  backend/           the only place that calls the engine; sample mail for `pnpm dev`
-  features/          screens: folders, list, reading pane, composer, settings, welcome
+ui/src/              interface (Rust, Leptos, compiled to WebAssembly)
+  api.rs tauri.rs    the only place that calls the engine
+  store.rs           the state of the interface
+  *_pane.rs, composer.rs, settings.rs, …   the screens
+ui/locales/          translations (it.json), one file per language
 src-tauri/src/       engine (Rust)
   lib.rs             commands the interface calls, background tasks
   sync.rs imap.rs    keeping the local database in step with the server
@@ -347,7 +335,7 @@ website/             openwren.app (Astro)
 ## Tests
 
 ```bash
-pnpm typecheck && pnpm test
+cargo test --manifest-path ui/Cargo.toml
 ```
 
 ```bash
@@ -379,8 +367,12 @@ reporting a vulnerability privately.
 - Windows and macOS are newer than Linux and less tested: Windows was tried on
   Windows 11, macOS on an Intel Mac only. Their installers are not signed with
   a certificate yet, so both systems warn on first start.
-- One-click "Sign in with Google" for everyone needs Google's approval of the
-  app, which has not been requested yet. Until then Gmail uses an app password.
+- iCloud Mail signs in with an app-specific password from the Apple Account;
+  Apple offers no other way for mail apps that are not its own.
+- Gmail signs in with Google in the browser when the build carries a Google
+  client ID, or else with an app password. Until Google has verified the app for
+  the restricted Gmail scope, its consent screen warns that the app is
+  unverified and only test users listed in the Google Cloud project can sign in.
 - Outlook sign-in is new. A work or school account may answer "needs admin
   approval": the organisation's administrator has to allow OpenWren once, or you
   enter a client ID from your own organisation in Settings, Accounts. Some

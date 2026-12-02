@@ -1,13 +1,11 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the main window may call",
+  "description": "What the main window may call: the app's own commands and events only. Links, files and notifications go through those commands, which check them; the plugins' own web-view commands stay closed.",
   "windows": [
     "main"
   ],
   "permissions": [
-    "core:default",
-    "opener:default",
-    "notification:default"
+    "core:default"
   ]
 }

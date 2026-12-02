@@ -31,7 +31,14 @@ pub struct Header {
 ///   (the server that made them, then only the checks present);
 /// - how to unsubscribe, as JSON (`model::Unsubscribe`), or empty when the message offers none.
 pub fn header_info(raw: &[u8]) -> (String, String) {
-    let Some(msg) = MessageParser::default().parse(raw) else { return Default::default() };
+    match MessageParser::default().parse(raw) {
+        Some(msg) => header_info_of(&msg),
+        None => Default::default(),
+    }
+}
+
+/// `header_info` of a message that is already parsed.
+fn header_info_of(msg: &Message) -> (String, String) {
     let named = |name: &'static str| msg.headers_raw().filter(move |(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v);
 
     // The topmost Authentication-Results header is the one our own mail server added.
@@ -208,7 +215,7 @@ pub fn parse_header(raw: &[u8]) -> Header {
     let Some(msg) = MessageParser::default().parse(raw) else {
         return Header { focused: true, ..Header::default() };
     };
-    let (auth, unsubscribe) = header_info(raw);
+    let (auth, unsubscribe) = header_info_of(&msg);
     let from = msg.from().and_then(|a| a.first());
     let from_address = from.and_then(|a| a.address()).unwrap_or_default().to_string();
     let from_name = from.and_then(|a| a.name()).map(str::to_string).unwrap_or_else(|| from_address.clone());

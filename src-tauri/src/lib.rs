@@ -12,10 +12,9 @@ pub mod rules;
 pub mod sample_data;
 pub mod search;
 pub mod smtp;
-pub mod stats;
+pub mod status;
 pub mod store;
 pub mod sync;
-pub mod updates;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -40,16 +39,39 @@ pub fn mark_start() {
     let _ = STARTED.set(std::time::Instant::now());
 }
 
+/// True from start until the window is first shown, when it was not started hidden in the tray.
+static SHOW_WHEN_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// How long the window waits for the interface before it is shown anyway, empty or not.
+const SHOW_AT_THE_LATEST: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Show the window the first time it is due, and never again from here.
+fn show_window_once(app: &AppHandle) {
+    if SHOW_WHEN_READY.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        show_window(app);
+    }
+}
+
+/// The interface calls this as soon as its first screen is in the page, so the window
+/// never appears empty while the interface loads. It cannot wait for a drawn frame: a
+/// hidden web view draws none.
+#[tauri::command]
+fn interface_ready(app: AppHandle) {
+    if let (Some(_), Some(started)) = (std::env::var_os("OPENWREN_TIMING"), STARTED.get()) {
+        eprintln!("openwren-interface-ms {}", started.elapsed().as_millis());
+    }
+    show_window_once(&app);
+}
+
 /// The interface calls this once, right after it has drawn the first message list.
 /// With `OPENWREN_TIMING` set it prints how long start-up took; `OPENWREN_TIMING=exit`
 /// also quits, so a script can measure many starts in a row. Otherwise it does nothing.
 #[tauri::command]
 fn mark_ready(app: AppHandle) {
     static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    let Some(mode) = std::env::var_os("OPENWREN_TIMING") else { return };
     if DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
         return;
     }
+    let Some(mode) = std::env::var_os("OPENWREN_TIMING") else { return };
     if let Some(started) = STARTED.get() {
         eprintln!("openwren-ready-ms {}", started.elapsed().as_millis());
     }
@@ -102,6 +124,9 @@ const POLL_EVERY: Duration = Duration::from_secs(120);
 
 pub struct AppState {
     db: Db,
+    /// A read-only connection for what the interface shows, so lists and searches never
+    /// wait behind the background sync's writes (see `store::open_reader`).
+    reader: Db,
     /// One spare connection per account for things the user is waiting on
     /// (opening a message, changing a flag). Background sync has its own.
     interactive: tokio::sync::Mutex<HashMap<i64, Session>>,
@@ -112,7 +137,6 @@ pub struct AppState {
     /// True once the tray icon exists, so the window may hide there instead of quitting.
     tray: std::sync::atomic::AtomicBool,
     /// A newer version, once the daily check has found one.
-    update: Mutex<Option<updates::Available>>,
     /// OAuth access tokens per account, with their expiry (Unix seconds).
     tokens: Mutex<HashMap<i64, (String, i64)>>,
     /// Held while a renewed sign-in token is saved, and while an account and its token are
@@ -161,7 +185,7 @@ fn other_mailbox(typed: &str, signed_in: &str) -> bool {
 /// The key of the encrypted database, kept in the system keyring.
 /// Made on first use; never recreated when a database already depends on it.
 pub fn database_key(database: &std::path::Path) -> std::result::Result<String, String> {
-    let keyring_error = |e: keyring::Error| format!("OpenWren could not use the system keyring, which holds the key of its mail database: {e}");
+    let keyring_error = |e: keyring::Error| format!("emails could not use the system keyring, which holds the key of its mail database: {e}");
     adopt_old_secret("database-key");
     let entry = keyring::Entry::new(KEYRING_SERVICE, "database-key").map_err(keyring_error)?;
     match entry.get_password() {
@@ -204,7 +228,7 @@ fn oauth_config(db: &Db, provider: Provider) -> Result<oauth::Config> {
         Provider::Microsoft => {
             let id = setting("microsoft_client_id")?
                 .or_else(|| built_in(option_env!("OPENWREN_MICROSOFT_CLIENT_ID")))
-                .ok_or(Error("This copy of OpenWren has no Microsoft client ID. Enter one in Settings, under Accounts, first.".into()))?;
+                .ok_or(Error("This copy of emails has no Microsoft client ID. Enter one in Settings, under Accounts, first.".into()))?;
             Ok(oauth::Config::microsoft(id))
         }
     }
@@ -224,7 +248,7 @@ async fn account_secret(state: &AppState, account_id: i64) -> Result<(String, Ac
     let Some(provider) = settings.provider() else {
         return Ok((address, settings, Secret::Password(stored)));
     };
-    if let Some((token, expires)) = state.tokens.lock().unwrap().get(&account_id).cloned() {
+    if let Some((token, expires)) = state.tokens.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&account_id).cloned() {
         if expires > now() + 60 {
             return Ok((address, settings, Secret::OAuthToken(token)));
         }
@@ -241,7 +265,7 @@ async fn account_secret(state: &AppState, account_id: i64) -> Result<(String, Ac
         }
         save_password(address.clone(), next).await?;
     }
-    state.tokens.lock().unwrap().insert(account_id, (tokens.access_token.clone(), now() + tokens.expires_in));
+    state.tokens.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(account_id, (tokens.access_token.clone(), now() + tokens.expires_in));
     Ok((address, settings, Secret::OAuthToken(tokens.access_token)))
 }
 
@@ -280,8 +304,8 @@ impl sync::Notifier for UiNotifier {
             return;
         }
         let (title, body) = match mail {
-            [(from, subject)] => (from.clone(), subject.clone()),
-            many => (format!("{} new messages", many.len()), many.iter().take(3).map(|m| m.0.as_str()).collect::<Vec<_>>().join(", ")),
+            [(from, subject)] => (notification_text(from, 120), notification_text(subject, 200)),
+            many => (format!("{} new messages", many.len()), notification_text(&many.iter().take(3).map(|m| m.0.as_str()).collect::<Vec<_>>().join(", "), 300)),
         };
         let _ = self.0.notification().builder().title(title).body(body).show();
     }
@@ -333,7 +357,7 @@ async fn sync_loop(app: &AppHandle, account_id: i64, wake: &Notify) -> Result<()
 
 fn spawn_account(app: AppHandle, account_id: i64) {
     let wake = Arc::new(Notify::new());
-    app.state::<AppState>().wakers.lock().unwrap().insert(account_id, wake.clone());
+    app.state::<AppState>().wakers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(account_id, wake.clone());
     tauri::async_runtime::spawn(async move {
         loop {
             if !db::account_exists(&db::lock(&app.state::<AppState>().db), account_id).unwrap_or(false) {
@@ -367,6 +391,12 @@ struct AppInfo {
 /// The desktop's interface font, from the GNOME setting (also honoured by most GTK desktops).
 /// The setting reads like "Segoe UI Light 11": family, optional style words, size.
 fn desktop_font() -> (String, bool) {
+    // Asked once per run: starting a program on every call costs more than the answer is worth.
+    static FONT: std::sync::OnceLock<(String, bool)> = std::sync::OnceLock::new();
+    FONT.get_or_init(read_desktop_font).clone()
+}
+
+fn read_desktop_font() -> (String, bool) {
     let setting = std::process::Command::new("gsettings")
         .args(["get", "org.gnome.desktop.interface", "font-name"])
         .output()
@@ -411,7 +441,7 @@ fn app_info(app: AppHandle, state: State<'_, AppState>) -> Result<AppInfo> {
 
 #[tauri::command]
 fn list_accounts(state: State<'_, AppState>) -> Result<Vec<Account>> {
-    db::list_accounts(&db::lock(&state.db))
+    db::list_accounts(&db::lock(&state.reader))
 }
 
 /// Put the accounts in the order the user chose; the sidebar and Settings list them so.
@@ -422,7 +452,7 @@ fn reorder_accounts(state: State<'_, AppState>, ids: Vec<i64>) -> Result<()> {
 
 #[tauri::command]
 fn list_folders(state: State<'_, AppState>) -> Result<Vec<Folder>> {
-    db::list_folders(&db::lock(&state.db))
+    db::list_folders(&db::lock(&state.reader))
 }
 
 /// Mark every message of a folder as read; -1 means the inboxes of all accounts.
@@ -475,7 +505,7 @@ fn set_favorite(app: AppHandle, state: State<'_, AppState>, folder_id: i64, favo
 const DRAFT_UPLOAD_AFTER: i64 = 5;
 
 fn wake_account(state: &AppState, account_id: i64) {
-    if let Some(wake) = state.wakers.lock().unwrap().get(&account_id) {
+    if let Some(wake) = state.wakers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&account_id) {
         wake.notify_one();
     }
 }
@@ -502,7 +532,7 @@ fn save_draft(app: AppHandle, state: State<'_, AppState>, id: Option<i64>, accou
 
 #[tauri::command]
 fn list_drafts(state: State<'_, AppState>) -> Result<Vec<LocalDraft>> {
-    db::list_drafts(&db::lock(&state.db))
+    db::list_drafts(&db::lock(&state.reader))
 }
 
 /// Delete a draft here and on the server (when it is sent or discarded).
@@ -607,7 +637,7 @@ async fn unsubscribe(app: AppHandle, state: State<'_, AppState>, id: i64) -> Res
             };
             let client = reqwest::Client::builder()
                 .timeout(Duration::from_secs(20))
-                .user_agent("OpenWren")
+                .user_agent("emails")
                 .redirect(reqwest::redirect::Policy::none())
                 // A proxy would look the name up itself and undo the address check above.
                 .no_proxy()
@@ -650,17 +680,17 @@ async fn unsubscribe(app: AppHandle, state: State<'_, AppState>, id: i64) -> Res
 
 #[tauri::command]
 fn list_messages(state: State<'_, AppState>, folder_id: i64, focused: Option<bool>, limit: u32, offset: u32, only: Option<String>) -> Result<Vec<MessageSummary>> {
-    db::list_filtered(&db::lock(&state.db), folder_id, focused, only.as_deref(), limit.min(500), offset, now())
+    db::list_filtered(&db::lock(&state.reader), folder_id, focused, only.as_deref(), limit.min(500), offset, now())
 }
 
 #[tauri::command]
 fn list_pinned(state: State<'_, AppState>, folder_id: i64, focused: Option<bool>) -> Result<Vec<MessageSummary>> {
-    db::list_pinned(&db::lock(&state.db), folder_id, focused)
+    db::list_pinned(&db::lock(&state.reader), folder_id, focused)
 }
 
 #[tauri::command]
 fn search_messages(state: State<'_, AppState>, query: String, filters: SearchFilters) -> Result<Vec<MessageSummary>> {
-    db::search(&db::lock(&state.db), &query, &filters, chrono::Utc::now(), 300)
+    db::search(&db::lock(&state.reader), &query, &filters, chrono::Utc::now(), 300)
 }
 
 /// A message with its body. Fetches the body from the server the first time.
@@ -676,7 +706,7 @@ async fn get_message(state: State<'_, AppState>, id: i64) -> Result<MessageDetai
         sync::ensure_body(&state.db, &mut session, id).await?;
         return_session(&state, location.account_id, session).await;
     }
-    db::message_detail(&db::lock(&state.db), id)
+    db::message_detail(&db::lock(&state.reader), id)
 }
 
 /// Change read, flagged or pinned. Applied locally first, then sent to the server.
@@ -731,7 +761,7 @@ fn wake_later(app: &AppHandle, account_ids: Vec<i64>, after: Duration) {
         tokio::time::sleep(after).await;
         let state = app.state::<AppState>();
         for id in account_ids {
-            if let Some(wake) = state.wakers.lock().unwrap().get(&id) {
+            if let Some(wake) = state.wakers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&id) {
                 wake.notify_one();
             }
         }
@@ -797,7 +827,7 @@ fn undo_moves(app: AppHandle, state: State<'_, AppState>, ops: Vec<i64>) -> Resu
 
 #[tauri::command]
 fn thread_messages(state: State<'_, AppState>, id: i64) -> Result<Vec<MessageSummary>> {
-    db::thread_messages(&db::lock(&state.db), id)
+    db::thread_messages(&db::lock(&state.reader), id)
 }
 
 #[tauri::command]
@@ -826,7 +856,10 @@ async fn search_server(app: AppHandle, state: State<'_, AppState>, query: String
     if !words.iter().all(|w| w.is_ascii()) {
         return Err(Error("Server search only supports plain English letters and digits for now.".into()));
     }
-    let criteria = words.iter().map(|w| format!("TEXT \"{}\"", w.replace(['\\', '"'], ""))).collect::<Vec<_>>().join(" ");
+    let criteria = imap_text_criteria(&words);
+    if criteria.is_empty() {
+        return Ok(0);
+    }
     let accounts: Vec<i64> = db::list_accounts(&db::lock(&state.db))?
         .into_iter()
         .filter(|a| account_id.is_none_or(|id| id == a.id))
@@ -851,6 +884,35 @@ async fn search_server(app: AppHandle, state: State<'_, AppState>, query: String
         let _ = app.emit("mail-changed", account);
     }
     Ok(fetched)
+}
+
+/// IMAP `SEARCH` criteria for plain words. The command is written to the server as text,
+/// so a word must not be able to end it: quotes and backslashes would close the quoted
+/// string, and CR or LF (kept inside a "quoted phrase" of the search box) would start a
+/// new command. Only printable ASCII survives, and each word is bounded.
+fn imap_text_criteria(words: &[String]) -> String {
+    words
+        .iter()
+        .map(|w| w.chars().filter(|c| c.is_ascii_graphic() && !matches!(c, '\\' | '"') || *c == ' ').take(200).collect::<String>())
+        .map(|w| w.trim().to_string())
+        .filter(|w| !w.is_empty())
+        .take(16)
+        .map(|w| format!("TEXT \"{w}\""))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Text for a desktop notification. Many notification daemons read the body as markup
+/// (`<a href>`, `<img src>`), and sender and subject are chosen by whoever wrote the
+/// mail: escape it, drop control characters and keep it short.
+fn notification_text(text: &str, max: usize) -> String {
+    text.chars()
+        .filter(|c| !c.is_control())
+        .take(max)
+        .collect::<String>()
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 /// Check the servers accept the sign-in, then save the account and start syncing it.
@@ -905,10 +967,10 @@ async fn remove_account(app: AppHandle, state: State<'_, AppState>, id: i64) -> 
     {
         let _removing = state.credentials.lock().await;
         db::delete_account(&db::lock(&db), id)?;
-        state.tokens.lock().unwrap().remove(&id);
+        state.tokens.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&id);
         forget_password(address).await;
     }
-    if let Some(wake) = state.wakers.lock().unwrap().remove(&id) {
+    if let Some(wake) = state.wakers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&id) {
         wake.notify_one(); // its background task notices the account is gone and stops
     }
     let _ = app.emit("mail-changed", id);
@@ -988,7 +1050,7 @@ fn cancel_send(state: State<'_, AppState>, id: i64) -> Result<bool> {
 
 #[tauri::command]
 fn list_outbox(state: State<'_, AppState>) -> Result<Vec<OutboxItem>> {
-    db::list_outbox(&db::lock(&state.db))
+    db::list_outbox(&db::lock(&state.reader))
 }
 
 /// Put a copy of a sent message into the Sent folder. The connection kept from earlier
@@ -1045,8 +1107,7 @@ async fn outbox_worker(app: AppHandle) {
     loop {
         tokio::select! { _ = tokio::time::sleep(Duration::from_secs(1)) => {}, _ = state.outbox_wake.notified() => {} }
         remove_old_opened_attachments(&app);
-        count_usage(&app);
-        look_for_update(&app, false);
+        publish_unread(&app);
         if let Ok(accounts) = db::wake_snoozed(&db::lock(&state.db), now()) {
             for account in accounts {
                 let _ = app.emit("mail-changed", account);
@@ -1065,7 +1126,7 @@ async fn outbox_worker(app: AppHandle) {
                     }
                     let _ = db::remove_outgoing(&db::lock(&state.db), item.id);
                     let _ = app.emit("outbox-changed", item.id);
-                    if let Some(wake) = state.wakers.lock().unwrap().get(&item.account_id) {
+                    if let Some(wake) = state.wakers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&item.account_id) {
                         wake.notify_one(); // pick up the copy in Sent
                     }
                 }
@@ -1084,7 +1145,7 @@ async fn outbox_worker(app: AppHandle) {
 
 #[tauri::command]
 fn list_signatures(state: State<'_, AppState>) -> Result<Vec<Signature>> {
-    db::list_signatures(&db::lock(&state.db))
+    db::list_signatures(&db::lock(&state.reader))
 }
 
 #[tauri::command]
@@ -1110,7 +1171,7 @@ fn delete_signature(state: State<'_, AppState>, id: i64) -> Result<()> {
 
 #[tauri::command]
 fn signature_defaults(state: State<'_, AppState>) -> Result<Vec<SignatureDefaults>> {
-    db::signature_defaults(&db::lock(&state.db))
+    db::signature_defaults(&db::lock(&state.reader))
 }
 
 #[tauri::command]
@@ -1120,18 +1181,19 @@ fn set_signature_defaults(state: State<'_, AppState>, defaults: SignatureDefault
 
 #[tauri::command]
 fn suggest_contacts(state: State<'_, AppState>, typed: String) -> Result<Vec<Contact>> {
-    db::suggest_contacts(&db::lock(&state.db), &typed, 8)
+    db::suggest_contacts(&db::lock(&state.reader), &typed, 8)
 }
 
 /// Wake every account's background task so it syncs now.
 #[tauri::command]
 fn sync_now(state: State<'_, AppState>) {
-    for wake in state.wakers.lock().unwrap().values() {
+    for wake in state.wakers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values() {
         wake.notify_one();
     }
 }
 
 fn show_window(app: &AppHandle) {
+    SHOW_WHEN_READY.store(false, std::sync::atomic::Ordering::Relaxed);
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
@@ -1142,10 +1204,10 @@ fn show_window(app: &AppHandle) {
 /// The icon in the system tray, with a small menu.
 fn add_tray_icon(app: &tauri::App) -> tauri::Result<()> {
     use tauri::menu::{Menu, MenuItem};
-    let open = MenuItem::with_id(app, "open", "Open OpenWren", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", "Open emails", true, None::<&str>)?;
     let sync = MenuItem::with_id(app, "sync", "Sync now", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let mut tray = tauri::tray::TrayIconBuilder::with_id("main").tooltip("OpenWren").menu(&Menu::with_items(app, &[&open, &sync, &quit])?);
+    let mut tray = tauri::tray::TrayIconBuilder::with_id("emails").tooltip("emails").menu(&Menu::with_items(app, &[&open, &sync, &quit])?);
     // A plain envelope with a clear outline: the app icon's pale background turns into a white blob at tray size.
     match tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png")) {
         Ok(icon) => tray = tray.icon(icon),
@@ -1188,7 +1250,7 @@ async fn oauth_sign_in(app: AppHandle, state: State<'_, AppState>, provider: Pro
     let code = oauth::wait_for_code(loopback, &csrf, Duration::from_secs(300)).await?;
     let tokens = oauth::exchange_code(&config, &code, &verifier, &redirect).await?;
     let refresh = tokens.refresh_token.clone().ok_or(Error(match provider {
-        Provider::Google => "Google did not return a refresh token. Remove OpenWren under \"Third-party access\" in your Google account and try again.".into(),
+        Provider::Google => "Google did not return a refresh token. Remove emails under \"Third-party access\" in your Google account and try again.".into(),
         Provider::Microsoft => "Microsoft did not return a refresh token. Try again.".into(),
     }))?;
 
@@ -1222,7 +1284,7 @@ async fn oauth_sign_in(app: AppHandle, state: State<'_, AppState>, provider: Pro
         let _ = db::delete_account(&db::lock(&state.db), id);
         return Err(e);
     }
-    state.tokens.lock().unwrap().insert(id, (tokens.access_token, now() + tokens.expires_in));
+    state.tokens.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(id, (tokens.access_token, now() + tokens.expires_in));
     return_session(&state, id, session).await;
     spawn_account(app, id);
     Ok(Account { id, address, display_name: display_name.trim().to_string(), kind: kind.into(), auth_server: None })
@@ -1232,11 +1294,29 @@ async fn oauth_sign_in(app: AppHandle, state: State<'_, AppState>, provider: Pro
 
 #[tauri::command]
 fn get_setting(state: State<'_, AppState>, key: String) -> Result<Option<String>> {
-    db::get_setting(&db::lock(&state.db), &key)
+    db::get_setting(&db::lock(&state.reader), &key)
 }
+
+/// The settings the interface may change. Others are kept by the engine itself and act as
+/// trust anchors (`auth_server_*` decides whose sender checks count) or bookkeeping (`stats_*`):
+/// a compromised web view must not be able to rewrite them.
+const UI_SETTINGS: &[&str] = &[
+    "blocked_senders", "block_trackers", "body_days", "brand_logos", "close_to_tray", "density", "focused_inbox", "font",
+    "google_client_id", "google_client_secret", "image_senders", "language", "microsoft_client_id", "notifications", "onboarded",
+    "phishing_warnings", "seen_version", "start_at_login", "text_size", "theme", "thread_collapsed", "time_format", "undo_seconds",
+];
+
+/// Longest value the interface may store in one setting (lists of senders included).
+const SETTING_MAX: usize = 256 * 1024;
 
 #[tauri::command]
 fn set_setting(app: AppHandle, state: State<'_, AppState>, key: String, value: String) -> Result<()> {
+    if !UI_SETTINGS.contains(&key.as_str()) {
+        return Err(Error(format!("\"{key}\" is not a setting the interface can change.")));
+    }
+    if value.len() > SETTING_MAX {
+        return Err(Error("That setting is too long.".into()));
+    }
     db::set_setting(&db::lock(&state.db), &key, &value)?;
     if key == "start_at_login" {
         autostart::apply(&app, value != "off");
@@ -1246,7 +1326,7 @@ fn set_setting(app: AppHandle, state: State<'_, AppState>, key: String, value: S
 
 #[tauri::command]
 fn list_rules(state: State<'_, AppState>) -> Result<Vec<rules::Rule>> {
-    db::list_rules(&db::lock(&state.db))
+    db::list_rules(&db::lock(&state.reader))
 }
 
 #[tauri::command]
@@ -1366,7 +1446,7 @@ fn open_link(app: AppHandle, url: String) -> Result<()> {
 fn web_link(url: &str) -> Result<reqwest::Url> {
     let parsed = reqwest::Url::parse(url.trim()).map_err(|_| Error("That link is not a valid address.".into()))?;
     if !matches!(parsed.scheme(), "http" | "https") {
-        return Err(Error(format!("OpenWren does not open \"{}\" links.", parsed.scheme())));
+        return Err(Error(format!("emails does not open \"{}\" links.", parsed.scheme())));
     }
     Ok(parsed)
 }
@@ -1437,97 +1517,44 @@ fn opened_attachments_dir(app: &AppHandle) -> Result<std::path::PathBuf> {
     Ok(app.path().app_cache_dir().map_err(|e| Error(e.to_string()))?.join("opened-attachments"))
 }
 
-/// Send today's anonymous usage request if it has not gone out yet (see stats.rs).
-/// Called often; tries a few minutes after start and then at most once an hour.
-fn count_usage(app: &AppHandle) {
-    static NEXT_TRY: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
-    use std::sync::atomic::Ordering::Relaxed;
-    if NEXT_TRY.load(Relaxed) == 0 {
-        // Within the first 30 seconds: not at the very moment of starting, and not at the same second for everyone.
-        let mut random = [0u8; 2];
-        let _ = getrandom::fill(&mut random);
-        NEXT_TRY.store(now() + 10 + i64::from(u16::from_le_bytes(random)) % 20, Relaxed);
-    }
-    if now() < NEXT_TRY.load(Relaxed) {
+/// Keep the status file for bars outside the app current (see status.rs).
+/// Called every second; looks every two seconds and writes only when the count changed.
+fn publish_unread(app: &AppHandle) {
+    use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
+    static LAST_LOOK: AtomicI64 = AtomicI64::new(0);
+    static WRITTEN: AtomicI64 = AtomicI64::new(-1);
+    if now() - LAST_LOOK.load(Relaxed) < 2 {
         return;
     }
-    NEXT_TRY.store(now() + 3600, Relaxed);
-    let state = app.state::<AppState>();
-    let ping = {
-        let conn = db::lock(&state.db);
-        if !stats::enabled(&conn) {
-            return;
-        }
-        match stats::next(&conn, chrono::Utc::now(), &app.package_info().version.to_string()) {
-            Ok(Some(ping)) => ping,
-            _ => return,
-        }
+    LAST_LOOK.store(now(), Relaxed);
+    let (Some(path), Ok(program)) = (status::path(), std::env::current_exe()) else { return };
+    let Ok(unread) = db::inbox_unread(&db::lock(&app.state::<AppState>().reader), now()) else { return };
+    // Written again when the file went missing, as after a logout and login without quitting.
+    if unread == WRITTEN.load(Relaxed) && path.exists() {
+        return;
+    }
+    match status::write(&path, &status::contents(unread, &program)) {
+        Ok(()) => WRITTEN.store(unread, Relaxed),
+        Err(e) => eprintln!("Could not write {}: {e}", path.display()),
+    }
+}
+
+/// Quit the usual way when told to stop (logout, `kill`, Ctrl+C in a terminal), so the
+/// status file and opened attachments are cleaned up as on any other exit.
+#[cfg(unix)]
+async fn quit_on_signal(app: AppHandle) {
+    use tokio::signal::unix::{signal, SignalKind};
+    let (Ok(mut term), Ok(mut int), Ok(mut hup)) =
+        (signal(SignalKind::terminate()), signal(SignalKind::interrupt()), signal(SignalKind::hangup()))
+    else {
+        return;
     };
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        if stats::send(&ping).await.is_ok() {
-            let _ = stats::record(&db::lock(&app.state::<AppState>().db), &ping, chrono::Utc::now());
-        }
-    });
-}
-
-/// Look for a newer version: shortly after starting, then every six hours. Off when the
-/// user switched the check off, and in development builds. `now` skips the timetable.
-fn look_for_update(app: &AppHandle, forced: bool) {
-    static NEXT_TRY: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
-    use std::sync::atomic::Ordering::Relaxed;
-    if !forced {
-        if NEXT_TRY.load(Relaxed) == 0 {
-            NEXT_TRY.store(now() + 45, Relaxed);
-        }
-        if now() < NEXT_TRY.load(Relaxed) {
-            return;
-        }
-        let wanted = db::get_setting(&db::lock(&app.state::<AppState>().db), "update_check").ok().flatten().as_deref() != Some("off");
-        if !wanted || cfg!(debug_assertions) {
-            NEXT_TRY.store(now() + 3600, Relaxed);
-            return;
-        }
+    tokio::select! {
+        _ = term.recv() => {}
+        _ = int.recv() => {}
+        _ = hup.recv() => {}
     }
-    NEXT_TRY.store(now() + 6 * 3600, Relaxed);
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let _ = find_update(&app).await;
-    });
-}
-
-/// Ask the server, remember the answer and tell the interface.
-async fn find_update(app: &AppHandle) -> Result<Option<updates::Available>> {
-    let found = updates::check(&app.package_info().version.to_string()).await?;
-    *app.state::<AppState>().update.lock().unwrap_or_else(|e| e.into_inner()) = found.clone();
-    let _ = app.emit("update-available", &found);
-    Ok(found)
-}
-
-/// The newer version found by the last check, if any.
-#[tauri::command]
-fn update_status(state: State<'_, AppState>) -> Option<updates::Available> {
-    state.update.lock().unwrap_or_else(|e| e.into_inner()).clone()
-}
-
-/// Check for a newer version now, because the user asked.
-#[tauri::command]
-async fn check_update(app: AppHandle) -> Result<Option<updates::Available>> {
-    find_update(&app).await
-}
-
-/// Download the newer version, check its signature, install it and start it.
-/// Only for installations the app updates itself; apt and dnf do their own.
-#[tauri::command]
-async fn install_update(app: AppHandle) -> Result<()> {
-    use tauri_plugin_updater::UpdaterExt;
-    if updates::how(&stats::package_kind()) != "install" {
-        return Err(Error("This copy of OpenWren is updated by your system, not by the app.".into()));
-    }
-    let failed = |e: tauri_plugin_updater::Error| Error(format!("The update could not be installed: {e}"));
-    let update = app.updater().map_err(failed)?.check().await.map_err(failed)?.ok_or(Error("You already have the newest version.".into()))?;
-    update.download_and_install(|_, _| {}, || {}).await.map_err(failed)?;
-    app.restart()
+    app.exit(0);
 }
 
 /// How long an opened attachment stays in the temporary folder.
@@ -1559,7 +1586,7 @@ async fn open_attachment(app: AppHandle, state: State<'_, AppState>, id: i64, in
     let name = std::path::Path::new(&name).file_name().and_then(|n| n.to_str()).unwrap_or("attachment").to_string();
     let extension = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
     if !OPENABLE.contains(&extension.as_str()) {
-        return Err(Error(format!("For your safety OpenWren does not open this kind of file from mail. Save {name} first if you trust the sender.")));
+        return Err(Error(format!("For your safety emails does not open this kind of file from mail. Save {name} first if you trust the sender.")));
     }
     let raw = fetch_raw(&state, id).await?;
     let data = parse::attachment_bytes(&raw, index).ok_or(Error("That attachment could not be read.".into()))?;
@@ -1588,6 +1615,35 @@ mod tests {
         assert!(other_mailbox("katy@example.org", "tom@example.org"));
         assert!(other_mailbox("katy@example.org", "tom@gmail.com"));
         assert!(other_mailbox("katy@outlook.evil.example", "tom@gmail.com"));
+    }
+
+    #[test]
+    fn a_search_word_cannot_add_an_imap_command() {
+        use super::imap_text_criteria;
+        let words = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(imap_text_criteria(&words(&["invoice", "march 2026"])), "TEXT \"invoice\" TEXT \"march 2026\"");
+        let attack = imap_text_criteria(&words(&["x\"\r\nA1 DELETE INBOX\r\n", "a\\\"b"]));
+        assert!(!attack.contains('\r') && !attack.contains('\n'), "{attack}");
+        assert_eq!(attack, "TEXT \"xA1 DELETE INBOX\" TEXT \"ab\"");
+        assert_eq!(imap_text_criteria(&words(&["\r\n", "\"\""])), "", "nothing left to search");
+        assert_eq!(imap_text_criteria(&words(&["w"; 40])).matches("TEXT").count(), 16);
+    }
+
+    #[test]
+    fn notifications_show_mail_text_as_text() {
+        use super::notification_text;
+        assert_eq!(notification_text("<a href=\"https://evil.example\">Bank</a> & co", 200), "&lt;a href=\"https://evil.example\"&gt;Bank&lt;/a&gt; &amp; co");
+        assert_eq!(notification_text("line\nbreak\u{7}", 200), "linebreak");
+        assert_eq!(notification_text(&"x".repeat(500), 120).len(), 120);
+    }
+
+    #[test]
+    fn the_interface_cannot_change_the_trusted_mail_server() {
+        use super::UI_SETTINGS;
+        for internal in ["auth_server_1", "focus_overrides", "stats_last_day", "usage_choice_kept", "tray_hint_shown"] {
+            assert!(!UI_SETTINGS.contains(&internal), "{internal}");
+        }
+        assert!(UI_SETTINGS.contains(&"theme") && UI_SETTINGS.contains(&"image_senders"));
     }
 
     #[test]
@@ -1723,11 +1779,17 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             adopt_old_data(&dir);
             std::fs::create_dir_all(&dir)?;
+            // The folder holds the mail database and the web view's storage: this user only.
+            // The database is encrypted, but nobody else on the computer needs to read it.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+            }
             let _ = std::fs::remove_dir(dir.join("raw")); // left empty by the removed POP3 support
             // Attachments opened last time were written out unencrypted: remove them.
             if let Ok(opened) = opened_attachments_dir(app.handle()) {
@@ -1735,9 +1797,10 @@ pub fn run() {
             }
             let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
             let database = dir.join(DATABASE);
-            let conn = store::open(&database, &database_key(&database)?)?;
-            // Before any usage request: installations from before the count became a choice keep their setting.
-            stats::keep_earlier_default(&conn).map_err(|e| e.0)?;
+            let key = database_key(&database)?;
+            let conn = store::open(&database, &key)?;
+            let reader = store::open_reader(&database, &key)?;
+            drop(key);
             // Paths of files once chosen for attaching are a history of the user's files: keep them only while needed.
             let _ = db::forget_old_picks(&conn, now());
             let accounts = db::list_accounts(&conn).map_err(|e| e.0)?;
@@ -1748,11 +1811,11 @@ pub fn run() {
             }
             app.manage(AppState {
                 db: Arc::new(Mutex::new(conn)),
+                reader: Arc::new(Mutex::new(reader)),
                 interactive: Default::default(),
                 wakers: Default::default(),
                 outbox_wake: Notify::new(),
                 tray: Default::default(),
-                update: Default::default(),
                 tokens: Default::default(),
                 credentials: Default::default(),
             });
@@ -1762,10 +1825,19 @@ pub fn run() {
             }
             // Started at login: stay in the tray. Without a tray there would be no way back, so show the window.
             let hidden = std::env::args().any(|arg| arg == autostart::HIDDEN) && app.state::<AppState>().tray.load(std::sync::atomic::Ordering::Relaxed);
+            // The window appears once the interface is in the page (see interface_ready), or
+            // after a few seconds in case it never says so.
             if !hidden {
-                show_window(app.handle());
+                SHOW_WHEN_READY.store(true, std::sync::atomic::Ordering::Relaxed);
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(SHOW_AT_THE_LATEST).await;
+                    show_window_once(&handle);
+                });
             }
             tauri::async_runtime::spawn(outbox_worker(app.handle().clone()));
+            #[cfg(unix)]
+            tauri::async_runtime::spawn(quit_on_signal(app.handle().clone()));
             for account in accounts {
                 spawn_account(app.handle().clone(), account.id);
             }
@@ -1785,7 +1857,7 @@ pub fn run() {
             let _ = window.hide();
             if db::get_setting(&conn, "tray_hint_shown").ok().flatten().is_none() {
                 let _ = db::set_setting(&conn, "tray_hint_shown", "yes");
-                let _ = app.notification().builder().title("OpenWren is still running").body("It stays in the tray to tell you about new mail. Use the tray icon to open it or quit.").show();
+                let _ = app.notification().builder().title("emails is still running").body("It stays in the tray to tell you about new mail. Use the tray icon to open it or quit.").show();
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -1836,20 +1908,20 @@ pub fn run() {
             save_attachment,
             message_source,
             open_link,
-            update_status,
-            check_update,
-            install_update,
             mark_ready,
+            interface_ready,
             pick_attachments,
             open_picked_file,
             open_attachment,
             save_message
         ])
         .build(tauri::generate_context!())
-        .expect("error while starting OpenWren")
+        .expect("error while starting emails")
         .run(|app, event| {
             // Attachments opened during this session were written out unencrypted: remove them on the way out.
             if let tauri::RunEvent::Exit = event {
+                // A bar hides its mail item once the count is gone.
+                status::remove();
                 if let Ok(opened) = opened_attachments_dir(app) {
                     let _ = std::fs::remove_dir_all(opened);
                 }

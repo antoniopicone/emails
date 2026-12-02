@@ -89,7 +89,34 @@ pub fn open_in_memory() -> Result<Connection> {
 
 fn configure(conn: &mut Connection) -> Result<()> {
     conn.pragma_update(None, "foreign_keys", "ON")?;
+    tune(conn)?;
     migrate(conn)
+}
+
+/// Settings that make the database faster without making it less safe:
+/// - `synchronous = NORMAL` is the recommended level with a write-ahead log: a crash of
+///   the app loses nothing, a power cut may lose the last moments, never the file.
+/// - temporary tables and sort files stay in memory, so nothing is written unencrypted.
+/// - a larger page cache (16 MB) saves decrypting the same pages again and again.
+fn tune(conn: &Connection) -> Result<()> {
+    conn.pragma_update(None, "synchronous", "NORMAL")?;
+    conn.pragma_update(None, "temp_store", "MEMORY")?;
+    conn.pragma_update(None, "cache_size", -16_000)?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    Ok(())
+}
+
+/// A second, read-only connection to the database `open` prepared, for the interface.
+/// With the write-ahead log, reading never waits for the background sync's writes,
+/// so lists and searches stay quick while mail is downloading. Call after `open`.
+pub fn open_reader(path: &Path, key: &str) -> Result<Connection> {
+    use rusqlite::OpenFlags;
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    conn.execute_batch(&format!("PRAGMA key = {};", key_literal(key)?))?;
+    conn.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))?;
+    conn.pragma_update(None, "query_only", "ON")?;
+    tune(&conn)?;
+    Ok(conn)
 }
 
 pub fn schema_version(conn: &Connection) -> Result<i64> {
@@ -184,6 +211,20 @@ mod tests {
         let path = std::env::temp_dir().join(format!("openwren-{name}-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
         path
+    }
+
+    #[test]
+    fn the_reader_sees_new_mail_and_cannot_change_anything() {
+        let path = temp_db("reader");
+        let writer = open(&path, KEY).unwrap();
+        let reader = open_reader(&path, KEY).unwrap();
+        writer.execute("INSERT INTO settings (key, value) VALUES ('theme', 'dark')", []).unwrap();
+        let theme: String = reader.query_row("SELECT value FROM settings WHERE key = 'theme'", [], |r| r.get(0)).unwrap();
+        assert_eq!(theme, "dark");
+        assert!(reader.execute("DELETE FROM settings", []).is_err());
+        assert!(open_reader(&path, &"0".repeat(64)).is_err(), "the wrong key opens nothing");
+        drop((reader, writer));
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

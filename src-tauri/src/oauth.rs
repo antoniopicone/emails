@@ -9,7 +9,7 @@ use std::time::Duration;
 use base64::Engine;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::error::{Error, Result};
@@ -172,9 +172,15 @@ pub fn authorize_url(config: &Config, redirect_uri: &str, challenge: &str, state
 pub async fn wait_for_code(loopback: Loopback, expected_state: &str, timeout: Duration) -> Result<String> {
     let accept = async {
         loop {
+            // Any program on this computer can reach the port: read at most one bounded
+            // line, and give up on a client that does not send it promptly, so neither an
+            // endless line nor a silent connection can hold up the real redirect.
             let mut stream = BufReader::new(loopback.accept().await?);
             let mut request_line = String::new();
-            stream.read_line(&mut request_line).await?;
+            let read = tokio::time::timeout(Duration::from_secs(5), (&mut stream).take(8192).read_line(&mut request_line)).await;
+            if !matches!(read, Ok(Ok(_))) {
+                continue;
+            }
             // "GET /?code=...&state=... HTTP/1.1"
             let path = request_line.split_whitespace().nth(1).unwrap_or("/");
             let url = reqwest::Url::parse(&format!("http://127.0.0.1{path}"))?;
@@ -186,11 +192,11 @@ pub async fn wait_for_code(loopback: Loopback, expected_state: &str, timeout: Du
                 _ => None, // favicon and other stray requests
             };
             let page = match &outcome {
-                Some(Ok(_)) => "Signed in. You can close this tab and return to OpenWren.",
-                Some(Err(_)) => "Sign-in failed. Return to OpenWren for details.",
+                Some(Ok(_)) => "Signed in. You can close this tab and return to emails.",
+                Some(Err(_)) => "Sign-in failed. Return to emails for details.",
                 None => "",
             };
-            let body = format!("<!doctype html><meta charset=utf-8><title>OpenWren</title><body style=\"font:16px system-ui;margin:3em\">{page}</body>");
+            let body = format!("<!doctype html><meta charset=utf-8><title>emails</title><body style=\"font:16px system-ui;margin:3em\">{page}</body>");
             let response = format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
             let _ = stream.get_mut().write_all(response.as_bytes()).await;
             if let Some(outcome) = outcome {

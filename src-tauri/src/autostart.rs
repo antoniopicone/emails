@@ -14,9 +14,11 @@ use std::path::{Path, PathBuf};
 /// The argument that starts OpenWren in the tray, without showing its window.
 pub const HIDDEN: &str = "--hidden";
 
-const FILE: &str = "openwren.desktop";
+const FILE: &str = "emails.desktop";
+/// The entry's name before the app was renamed "emails"; removed when the new one is written.
+const OLD_FILE: &str = "openwren.desktop";
 
-/// `~/.config/autostart/openwren.desktop`, or None when the home folder is unknown.
+/// `~/.config/autostart/emails.desktop`, or None when the home folder is unknown.
 fn entry_path() -> Option<PathBuf> {
     let config = match std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
         Some(dir) => PathBuf::from(dir),
@@ -50,7 +52,7 @@ fn quoted(path: &Path) -> String {
 
 fn entry(program: &Path) -> String {
     format!(
-        "[Desktop Entry]\nType=Application\nName=OpenWren\nComment=Check for new mail in the background\nTryExec={}\nExec={} {HIDDEN}\nIcon=openwren\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
+        "[Desktop Entry]\nType=Application\nName=emails\nComment=Check for new mail in the background\nTryExec={}\nExec={} {HIDDEN}\nIcon=emails\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
         // TryExec: the desktop skips the entry once the program is gone, as after an uninstall.
         program.display(),
         quoted(program)
@@ -64,6 +66,8 @@ pub fn apply(_app: &tauri::AppHandle, enabled: bool) {
         return;
     }
     let Some(path) = entry_path() else { return };
+    // An entry under the old name would start the app a second time, or a program that is gone.
+    let _ = std::fs::remove_file(path.with_file_name(OLD_FILE));
     if let Err(e) = write(&path, enabled) {
         eprintln!("Could not update {}: {e}", path.display());
     }

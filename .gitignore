@@ -16,3 +16,5 @@ stats/.wrangler
 *.key
 *.pem
 .wrangler/
+ui/target
+ui/dist

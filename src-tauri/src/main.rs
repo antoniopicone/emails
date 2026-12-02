@@ -2,9 +2,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    // `openwren --version` answers without opening a window, so a package can be checked on a server.
+    // `emails --version` answers without opening a window, so a package can be checked on a server.
     if std::env::args().any(|arg| arg == "--version" || arg == "-V") {
-        println!("openwren {}", env!("CARGO_PKG_VERSION"));
+        println!("emails {}", env!("CARGO_PKG_VERSION"));
         return;
     }
     // On Wayland, WebKitGTK's accelerated drawing path keeps the wrong scale when screens

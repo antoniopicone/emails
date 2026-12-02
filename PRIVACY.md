@@ -12,13 +12,8 @@ OpenWren keeps your mail on your computer. There is no OpenWren account and no O
 | Remote images in a message | Only when you click "Show images", or for senders you chose to always allow | The server named in the message |
 | Unsubscribe | Only when you confirm "Unsubscribe" on a mailing | The sender's unsubscribe address |
 | Opening a link | When you click one | Your browser opens it |
-| Anonymous usage count | Once a day, only if you chose "Count this copy" | `stats.openwren.app` |
-| Looking for a new version | A few times a day, unless switched off | `packages.openwren.app` |
-| Installing an update | Only when you click "Install and restart" (AppImage, Windows, macOS) | `packages.openwren.app` |
 
-Nothing else. No analytics library, no crash reporter.
-
-**Looking for a new version** downloads one small public file, `latest.json`, that says which version is the newest. The request carries nothing about you or your computer: no identifier, not even the version you have. Switch it off in **Settings → Privacy → Look for new versions**. An update the app installs itself must carry a signature made with the OpenWren update key, or it is refused.
+Nothing else. No analytics library, no crash reporter, no usage count and no check for new versions: the app never contacts the project.
 
 ## Google user data
 
@@ -51,7 +46,6 @@ All of this happens on your computer. OpenWren does not use Google user data for
 OpenWren does not share, transfer, sell or disclose Google user data to anyone.
 
 - Your mail travels directly between Google's servers and your computer. There is no OpenWren server in between, and the developer of OpenWren has no access to your mail, your address or your sign-in.
-- No Google user data is included in the anonymous usage request or in the check for a new version, both described below.
 - Data leaves your computer only when you ask for it yourself: when you send a message, it goes to Google's mail server for delivery; when you click "Show images", your computer loads the pictures from the servers the message names; when you confirm "Unsubscribe", a request goes to the mailing's sender.
 - No person other than you reads your mail.
 
@@ -84,31 +78,6 @@ If the way OpenWren uses Google user data changes, this page is updated first, a
 ## Microsoft account data
 
 When you add an Outlook account, you sign in with Microsoft in your browser and OpenWren receives access to your Outlook mail over IMAP and SMTP. It is handled in the same way as described above for Google: the mail goes directly between Microsoft's servers and your computer, it is stored only in the encrypted database on your computer, the sign-in token is kept in your system's password store, and nothing is shared with anyone or used for advertising or for training AI models. Removing the account in OpenWren deletes its mail and token from your computer. You can withdraw access in your Microsoft account, under apps and services with access.
-
-## The anonymous usage count
-
-Once a day the app tells the project that one more copy is in use, so we know how many people rely on it; that is what motivates the maintainer to keep the code maintained in the long term. It is sent only if you choose to: the welcome screen asks, with neither answer picked in advance. Until you say yes, nothing is sent. An installation set up before version 0.1.12 keeps the setting it had then: on, unless it was switched off. Change your answer in **Settings → Privacy → Anonymous usage count**.
-
-The request looks like this:
-
-```json
-{ "v": "0.1.0", "pkg": "deb", "os": "ubuntu-24", "arch": "x86_64", "d": true, "w": true, "m": false, "first": false, "iw": "2026-11" }
-```
-
-| Field | Meaning |
-|---|---|
-| `v` | App version |
-| `pkg` | How it was installed: deb, rpm, appimage, flatpak or other |
-| `os` | Distribution and its major version |
-| `arch` | Processor type |
-| `d`, `w`, `m`, `first` | Whether this is the installation's first request today, this week, this month, ever |
-| `iw` | The month the app was first used (versions before 0.1.12 sent the week) |
-
-- There is **no identifier**: no install id, no account, no cookie.
-- The facts are kept coarse (the major system version, the month of installation) so that many installations share them. On an uncommon system, though, the combination may be shared by only a few installations, and then requests on different days could be told to come from one of those few.
-- The server adds one to a counter and keeps nothing else: not the request, not your IP address. Like any web request, it does see the IP address while answering.
-- A day the computer was off is not reported later.
-- The totals are public on the project's statistics page.
 
 ## Never collected
 

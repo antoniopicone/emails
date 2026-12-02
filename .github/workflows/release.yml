@@ -27,8 +27,6 @@ jobs:
     runs-on: ubuntu-22.04
     permissions:
       contents: read
-    env:
-      OPENWREN_NO_STATS: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -60,6 +58,8 @@ jobs:
         with:
           node-version: 22
 
+      # The interface is Rust compiled to WebAssembly and bundled by Trunk (ui/trunk.sh).
+      - run: rustup target add wasm32-unknown-unknown && cargo install trunk --locked
       - run: pnpm install --frozen-lockfile
 
       # --locked: build exactly the Rust crates recorded in Cargo.lock.
@@ -67,6 +67,10 @@ jobs:
         env:
           # The public ID of OpenWren\'s app registration at Microsoft, for Outlook sign-in. Not a secret.
           OPENWREN_MICROSOFT_CLIENT_ID: ${{ vars.MICROSOFT_CLIENT_ID }}
+          # OpenWren's Google desktop client, for Gmail sign-in. Google calls the secret of a
+          # desktop client non-confidential; it is kept in secrets only to stay out of logs.
+          OPENWREN_GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
+          OPENWREN_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
 
       - name: Collect packages and write SHA256SUMS
         run: |
@@ -115,12 +119,18 @@ jobs:
         with:
           node-version: 22
 
+      # The interface is Rust compiled to WebAssembly and bundled by Trunk (ui/trunk.sh).
+      - run: rustup target add wasm32-unknown-unknown && cargo install trunk --locked
       - run: pnpm install --frozen-lockfile
 
       - run: pnpm tauri build --bundles nsis -- --locked
         env:
           # The public ID of OpenWren\'s app registration at Microsoft, for Outlook sign-in. Not a secret.
           OPENWREN_MICROSOFT_CLIENT_ID: ${{ vars.MICROSOFT_CLIENT_ID }}
+          # OpenWren's Google desktop client, for Gmail sign-in. Google calls the secret of a
+          # desktop client non-confidential; it is kept in secrets only to stay out of logs.
+          OPENWREN_GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
+          OPENWREN_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
 
       - name: Collect the installer
         shell: bash
@@ -161,12 +171,18 @@ jobs:
         with:
           node-version: 22
 
+      # The interface is Rust compiled to WebAssembly and bundled by Trunk (ui/trunk.sh).
+      - run: rustup target add wasm32-unknown-unknown && cargo install trunk --locked
       - run: pnpm install --frozen-lockfile
 
       - run: pnpm tauri build --target universal-apple-darwin --bundles app,dmg -- --locked
         env:
           # The public ID of OpenWren\'s app registration at Microsoft, for Outlook sign-in. Not a secret.
           OPENWREN_MICROSOFT_CLIENT_ID: ${{ vars.MICROSOFT_CLIENT_ID }}
+          # OpenWren's Google desktop client, for Gmail sign-in. Google calls the secret of a
+          # desktop client non-confidential; it is kept in secrets only to stay out of logs.
+          OPENWREN_GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
+          OPENWREN_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
 
       # The .dmg is what people download; the .app.tar.gz is what the in-app updater installs.
       - name: Collect the disk image and the update archive

@@ -1,7 +1,7 @@
 name: Packages
 
 # Builds the .deb and .rpm once, then installs each in clean containers and
-# runs `openwren --version`.
+# runs `emails --version`.
 
 on:
   pull_request:
@@ -22,8 +22,6 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-22.04
-    env:
-      OPENWREN_NO_STATS: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -52,12 +50,18 @@ jobs:
           node-version: 22
           cache: pnpm
 
+      # The interface is Rust compiled to WebAssembly and bundled by Trunk (ui/trunk.sh).
+      - run: rustup target add wasm32-unknown-unknown && cargo install trunk --locked
       - run: pnpm install --frozen-lockfile
 
       - run: pnpm tauri build --bundles deb,rpm
         env:
           # The public ID of OpenWren\'s app registration at Microsoft, for Outlook sign-in. Not a secret.
           OPENWREN_MICROSOFT_CLIENT_ID: ${{ vars.MICROSOFT_CLIENT_ID }}
+          # OpenWren's Google desktop client, for Gmail sign-in. Google calls the secret of a
+          # desktop client non-confidential; it is kept in secrets only to stay out of logs.
+          OPENWREN_GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
+          OPENWREN_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -85,8 +89,6 @@ jobs:
             kind: rpm
     container:
       image: ${{ matrix.image }}
-    env:
-      OPENWREN_NO_STATS: "1"
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -105,8 +107,8 @@ jobs:
         if: matrix.kind == 'rpm'
         run: dnf install -y ./packages/rpm/*.rpm
 
-      - name: Run openwren --version
+      - name: Run emails --version
         run: |
-          out=$(openwren --version)
+          out=$(emails --version)
           echo "$out"
-          echo "$out" | grep -Eq '^openwren [0-9]+\.[0-9]+\.[0-9]+'
+          echo "$out" | grep -Eq '^emails [0-9]+\.[0-9]+\.[0-9]+'

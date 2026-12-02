@@ -10,26 +10,27 @@ Thanks for helping. Bug reports, fixes, translations and ideas are all welcome.
 
 ## Build and run
 
-You need Node.js 22 or later with pnpm, Rust 1.77 or later, and Tauri's Linux libraries:
+On Linux you need Rust from [rustup](https://rustup.rs) with the WebAssembly target, Trunk, the Tauri command line, and Tauri's Linux libraries:
 
 ```bash
 sudo apt install -y rustc cargo libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev pkg-config
 ```
 
 ```bash
-pnpm install
+rustup target add wasm32-unknown-unknown
+cargo install --locked trunk tauri-cli
 ```
 
 ```bash
-pnpm tauri dev
+cargo tauri dev
 ```
 
-`pnpm dev` runs the interface alone in a browser on sample mail, which is the quickest way to work on screens.
+`ui/trunk.sh serve` builds the interface alone and serves it on port 1420; Tauri runs it for you.
 
 ## Tests
 
 ```bash
-pnpm typecheck && pnpm test
+cargo test --manifest-path ui/Cargo.toml
 ```
 
 ```bash
@@ -47,14 +48,14 @@ A change to the engine needs a test. A change to a screen needs a before and aft
 ## How the code is organised
 
 - `src-tauri/src/`: the engine in Rust. `lib.rs` holds the commands the interface calls; `sync.rs`, `imap.rs`, `smtp.rs` talk to mail servers; `db.rs` is all the SQL; `parse.rs` reads and cleans mail.
-- `src/`: the interface in React and TypeScript. `store.ts` is the state; `features/` are the screens; `backend/` is the only place that calls the engine.
+- `ui/src/`: the interface in Rust (Leptos, compiled to WebAssembly). `store.rs` is the state; `api.rs` and `tauri.rs` are the only place that calls the engine; the other files are the screens. Translations are in `ui/locales/it.json`, edited directly. After `pnpm install`, `pnpm generate` rewrites `ui/src/icons_gen.rs` from `ui/scripts/icons.txt` and `pnpm brands` rewrites `ui/data/brands.json` from the list in `scripts/make-brands.mjs`. The app icon is drawn by `design/make_icon.py`.
 - The interface never touches the network or the database. It calls engine commands and listens for events.
 
 ## Style
 
 - Small, direct code over clever code. Comments say why, not what.
 - Wording in the app: sentence case, plain words, no exclamation marks.
-- Run `cargo fmt` and keep `pnpm typecheck` clean.
+- Run `cargo fmt` and keep `cargo clippy` clean, in `src-tauri/` and `ui/`.
 
 ## Sign your work
 

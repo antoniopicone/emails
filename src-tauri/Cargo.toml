@@ -1,5 +1,5 @@
 [package]
-name = "openwren"
+name = "emails"
 version = "0.1.12"
 description = "An open-source desktop mail client"
 license = "Apache-2.0"
@@ -17,8 +17,8 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl"] }
-tokio = { version = "1.53.3", features = ["rt-multi-thread", "macros", "net", "time", "sync", "io-util"] }
+rusqlite = { version = "0.43", features = ["bundled-sqlcipher-vendored-openssl"] }
+tokio = { version = "1.53.3", features = ["rt-multi-thread", "macros", "net", "time", "sync", "io-util", "signal"] }
 async-imap = { version = "0.11.3", default-features = false, features = ["runtime-tokio"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
 rustls-pki-types = "1.16.0"
@@ -39,8 +39,6 @@ getrandom = "0.3.4"
 reqwest = { version = "0.13.3", default-features = false, features = ["rustls-no-provider", "form", "json"] }
 tauri-plugin-notification = "2.4.0"
 tauri-plugin-single-instance = "2.4.5"
-# Installs signed updates where the system has no package manager for it (AppImage, Windows, macOS).
-tauri-plugin-updater = "2"
 
 # Start at login. Linux writes its own autostart entry (src/autostart.rs).
 [target.'cfg(not(target_os = "linux"))'.dependencies]
@@ -53,3 +51,10 @@ minisign-verify = "0.2"
 [[bench]]
 name = "engine"
 harness = false
+
+# Smaller and faster release builds: whole-program optimisation, one code unit, no symbols.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+opt-level = 3
