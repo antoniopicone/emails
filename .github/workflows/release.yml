@@ -1,0 +1,382 @@
+name: Release
+
+# A tag such as v0.2.0 builds OpenWren for Linux, Windows and macOS, publishes a
+# GitHub Release, updates the apt and rpm repositories at packages.openwren.app,
+# and publishes the signed update files and latest.json that tell every
+# installed copy a new version exists.
+# Setup (secrets, variables, signing key): docs/packaging.md
+
+on:
+  push:
+    tags:
+      - "v*"
+
+# Nothing is granted by default; each job asks for what it needs.
+permissions: {}
+
+# Two releases must not rewrite the repositories at the same time.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  # Builds the packages. This job runs all third-party build code (npm packages,
+  # Rust crates, build scripts), so it gets no secrets and a read-only token.
+  build-linux:
+    name: Build for Linux
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    env:
+      OPENWREN_NO_STATS: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Check that the tag matches the app version
+        run: |
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match version $version in src-tauri/tauri.conf.json"
+            exit 1
+          fi
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libssl-dev libxdo-dev pkg-config rpm
+
+      - name: Install Rust stable
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - run: pnpm install --frozen-lockfile
+
+      # --locked: build exactly the Rust crates recorded in Cargo.lock.
+      - run: pnpm tauri build --bundles deb,rpm,appimage -- --locked
+        env:
+          # The public ID of OpenWren\'s app registration at Microsoft, for Outlook sign-in. Not a secret.
+          OPENWREN_MICROSOFT_CLIENT_ID: ${{ vars.MICROSOFT_CLIENT_ID }}
+
+      - name: Collect packages and write SHA256SUMS
+        run: |
+          mkdir release
+          cp src-tauri/target/release/bundle/deb/*.deb \
+             src-tauri/target/release/bundle/rpm/*.rpm \
+             src-tauri/target/release/bundle/appimage/*.AppImage \
+             release/
+          cd release
+          sha256sum -- *.deb *.rpm *.AppImage > SHA256SUMS.linux
+          cat SHA256SUMS.linux
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: packages-linux
+          path: release/
+          if-no-files-found: error
+          retention-days: 3
+
+  build-windows:
+    name: Build for Windows
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    # The build must run in PowerShell: under Bash, "perl" is Git's cut-down Perl,
+    # which cannot configure the OpenSSL that the encrypted database builds.
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install Rust stable
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      # The encrypted database builds its own OpenSSL, which wants an assembler.
+      - name: Install NASM
+        run: |
+          choco install nasm --no-progress -y
+          echo "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm tauri build --bundles nsis -- --locked
+        env:
+          # The public ID of OpenWren\'s app registration at Microsoft, for Outlook sign-in. Not a secret.
+          OPENWREN_MICROSOFT_CLIENT_ID: ${{ vars.MICROSOFT_CLIENT_ID }}
+
+      - name: Collect the installer
+        shell: bash
+        run: |
+          mkdir release
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe release/
+          cd release
+          sha256sum -- *.exe > SHA256SUMS.windows
+          cat SHA256SUMS.windows
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: packages-windows
+          path: release/
+          if-no-files-found: error
+          retention-days: 3
+
+  # One build for all Macs: Apple silicon and Intel in the same app.
+  build-macos:
+    name: Build for macOS
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install Rust stable for both processors
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm tauri build --target universal-apple-darwin --bundles app,dmg -- --locked
+        env:
+          # The public ID of OpenWren\'s app registration at Microsoft, for Outlook sign-in. Not a secret.
+          OPENWREN_MICROSOFT_CLIENT_ID: ${{ vars.MICROSOFT_CLIENT_ID }}
+
+      # The .dmg is what people download; the .app.tar.gz is what the in-app updater installs.
+      - name: Collect the disk image and the update archive
+        run: |
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          bundle=src-tauri/target/universal-apple-darwin/release/bundle
+          mkdir release
+          cp "$bundle"/dmg/*.dmg release/
+          tar -czf "release/OpenWren_${version}_universal.app.tar.gz" -C "$bundle/macos" OpenWren.app
+          cd release
+          shasum -a 256 -- *.dmg *.app.tar.gz > SHA256SUMS.macos
+          cat SHA256SUMS.macos
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: packages-macos
+          path: release/
+          if-no-files-found: error
+          retention-days: 3
+
+  # Signs what the in-app updater installs. An installed OpenWren refuses any update
+  # whose signature was not made with this key (its public half is in tauri.conf.json).
+  # This job holds the update key and nothing else: no package repository key, no
+  # storage token, a read-only token. The signing tool comes from tools/signer, whose
+  # package-lock.json records the hash of every file; npm refuses anything else.
+  sign-updates:
+    name: Sign the update files
+    needs: [build-linux, build-windows, build-macos]
+    runs-on: ubuntu-22.04
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: packages-*
+          merge-multiple: true
+          path: release/
+
+      - name: Check the packages against their checksums
+        run: |
+          cd release
+          for sums in SHA256SUMS.linux SHA256SUMS.windows SHA256SUMS.macos; do
+            sha256sum --check --strict "$sums"
+          done
+
+      # npm ci installs exactly what the lockfile lists and checks each hash.
+      # --ignore-scripts: no package gets to run code while it is installed.
+      - name: Install the signing tool from its lockfile
+        run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: tools/signer
+
+      - name: Sign the update files
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        run: |
+          mkdir signatures
+          for file in release/*.AppImage release/*-setup.exe release/*.app.tar.gz; do
+            tools/signer/node_modules/.bin/tauri signer sign "$file" > /dev/null
+            test -s "$file.sig"
+            mv "$file.sig" signatures/
+            echo "signed: $(basename "$file")"
+          done
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: update-signatures
+          path: signatures/
+          if-no-files-found: error
+          retention-days: 3
+
+  # Publishes what the build jobs produced. It holds the package repository key and
+  # the storage token, not the update key: the update signatures arrive ready-made
+  # from the job above. It runs only this repository's own scripts.
+  publish:
+    needs: [build-linux, build-windows, build-macos, sign-updates]
+    runs-on: ubuntu-22.04
+    environment: release
+    permissions:
+      contents: write
+    env:
+      OPENWREN_GPG_KEY: ${{ vars.GPG_KEY_ID }}
+      R2_BUCKET: ${{ vars.R2_BUCKET }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm createrepo-c apt-utils
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: packages-*
+          merge-multiple: true
+          path: release/
+
+      - name: Check the packages against their checksums
+        run: |
+          cd release
+          for sums in SHA256SUMS.linux SHA256SUMS.windows SHA256SUMS.macos; do
+            sha256sum --check --strict "$sums"
+          done
+          cat SHA256SUMS.linux SHA256SUMS.windows SHA256SUMS.macos > SHA256SUMS
+          rm SHA256SUMS.linux SHA256SUMS.windows SHA256SUMS.macos
+          cat SHA256SUMS
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: update-signatures
+          path: signatures/
+
+      - name: Put each update signature beside its file
+        run: |
+          for file in release/*.AppImage release/*-setup.exe release/*.app.tar.gz; do
+            test -s "signatures/$(basename "$file").sig"
+            mv "signatures/$(basename "$file").sig" "$file.sig"
+          done
+
+      - name: Import the package repository key
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+        run: |
+          printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --import
+          gpg --batch --list-secret-keys "$OPENWREN_GPG_KEY"
+
+      - name: Download the current repositories
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+        run: |
+          # Only the apt and rpm repositories are needed; earlier releases stay in the bucket untouched.
+          mkdir -p site/apt site/rpm
+          aws s3 sync "s3://$R2_BUCKET/" site/ --endpoint-url "$R2_ENDPOINT" --no-progress \
+            --exclude "releases/*" --exclude "latest/*" --exclude "preview/*" --exclude "latest.json"
+
+      # Every package already in the bucket must come from an earlier release;
+      # otherwise the new indexes would vouch for a file someone planted there.
+      - name: Check what the bucket already holds
+        run: scripts/verify-repo.sh site
+
+      - name: Build the apt and rpm repositories
+        run: |
+          scripts/make-apt-repo.sh release site/apt
+          scripts/make-rpm-repo.sh release site/rpm
+          cp site/apt/key.gpg site/apt/key.asc site/
+
+      - name: Lay out this release and the version file
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          mkdir -p "site/releases/$version" site/latest
+          cp release/*.AppImage release/*.exe release/*.dmg release/*.app.tar.gz release/*.sig release/SHA256SUMS "site/releases/$version/"
+          # Addresses that stay the same from release to release, for the download page.
+          cp release/*.AppImage site/latest/OpenWren-linux-x86_64.AppImage
+          cp release/*-setup.exe site/latest/OpenWren-windows-x64-setup.exe
+          cp release/*.dmg site/latest/OpenWren-macos-universal.dmg
+          cp release/SHA256SUMS site/latest/SHA256SUMS
+          scripts/make-update-manifest.sh "$version" release site/latest.json
+          cat site/latest.json
+
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Safe to run again: a rerun after a failed upload finds the release already there.
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" --clobber \
+              release/*.deb release/*.rpm release/*.AppImage release/*.exe release/*.dmg release/SHA256SUMS
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              --title "OpenWren ${GITHUB_REF_NAME#v}" \
+              --generate-notes \
+              release/*.deb release/*.rpm release/*.AppImage release/*.exe release/*.dmg release/SHA256SUMS
+          fi
+
+      - name: Upload the repositories
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+        run: |
+          # The storage service sometimes times out on a large file: try each step up to four times.
+          retry() {
+            for attempt in 1 2 3 4; do
+              "$@" && return 0
+              echo "::warning::attempt $attempt failed: $1 $2 $3"
+              sleep $((attempt * 20))
+            done
+            return 1
+          }
+          # Packages first, indexes and the version file last, so nothing names a file that is not there yet.
+          retry aws s3 sync site/ "s3://$R2_BUCKET/" --endpoint-url "$R2_ENDPOINT" --no-progress \
+            --exclude "apt/dists/*" --exclude "rpm/repodata/*" --exclude "latest.json"
+          retry aws s3 sync site/apt/dists/ "s3://$R2_BUCKET/apt/dists/" --endpoint-url "$R2_ENDPOINT" --no-progress \
+            --cache-control "max-age=300"
+          retry aws s3 sync site/rpm/repodata/ "s3://$R2_BUCKET/rpm/repodata/" --endpoint-url "$R2_ENDPOINT" --no-progress \
+            --cache-control "max-age=300" --delete
+          retry aws s3 cp site/latest.json "s3://$R2_BUCKET/latest.json" --endpoint-url "$R2_ENDPOINT" --no-progress \
+            --cache-control "max-age=300" --content-type "application/json"

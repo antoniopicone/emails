@@ -1,0 +1,18 @@
+node_modules
+dist
+src-tauri/target
+src-tauri/gen
+website/dist
+website/.astro
+stats/.wrangler
+*.log
+.DS_Store
+.claude/
+
+# Never commit secrets: environment files, keys, Cloudflare state.
+.env*
+.dev.vars
+*.asc
+*.key
+*.pem
+.wrangler/
