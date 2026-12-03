@@ -10,6 +10,7 @@ emails keeps your mail on your computer. There is no emails account and no email
 | Google sign-in | Only if you choose "Sign in with Google", and once more when you remove that account, to cancel its access | Google |
 | Microsoft sign-in | Only if you add an Outlook account, and about once an hour while it is in use, to renew its access | Microsoft |
 | Remote images in a message | Only when you click "Show images", for senders you chose to always allow, or for every message if you turn on "Load pictures from the internet" in Settings | The server named in the message |
+| Logos of senders' domains | Only if you turn on "Download logos of senders' domains" in Settings → Privacy; then once every three months for each domain of a confirmed sender | [favicons.page](https://favicons.page) and, when it has none, [favicon.vemetric.com](https://favicon.vemetric.com). They receive the domain only (such as `example.com`), never an address, a name or a message. Personal mail providers are not asked about |
 | Unsubscribe | Only when you confirm "Unsubscribe" on a mailing | The sender's unsubscribe address |
 | Opening a link | When you click one | Your browser opens it |
 
@@ -43,10 +44,10 @@ All of this happens on your computer. emails does not use Google user data for a
 
 ### How Google user data is shared, transferred or disclosed
 
-emails does not share, transfer, sell or disclose Google user data to anyone.
+emails does not share, transfer, sell or disclose Google user data to anyone, with one exception that is off unless you switch it on: with "Download logos of senders' domains" turned on, the domain names of confirmed senders (never addresses, names or message content) are sent to favicons.page and favicon.vemetric.com to fetch their logos.
 
 - Your mail travels directly between Google's servers and your computer. There is no emails server in between, and the developer of emails has no access to your mail, your address or your sign-in.
-- Data leaves your computer only when you ask for it yourself: when you send a message, it goes to Google's mail server for delivery; when you click "Show images" (or have chosen to load pictures automatically), your computer loads the pictures from the servers the message names; when you confirm "Unsubscribe", a request goes to the mailing's sender.
+- Data leaves your computer only when you ask for it yourself: when you send a message, it goes to Google's mail server for delivery; when you click "Show images" (or have chosen to load pictures automatically), your computer loads the pictures from the servers the message names; when you confirm "Unsubscribe", a request goes to the mailing's sender; if you turned on the downloading of logos, senders' domain names go to the two icon services named above.
 - No person other than you reads your mail.
 
 ### How Google user data is stored and protected
@@ -73,7 +74,7 @@ emails does not use Google user data, or data obtained through Google Workspace 
 
 ### Changes
 
-If the way emails uses Google user data changes, this page is updated first, and the app asks for your consent again before using the data in a new way. Last updated: 24 November 2026.
+If the way emails uses Google user data changes, this page is updated first, and the app asks for your consent again before using the data in a new way. Last updated: 3 December 2026.
 
 ## Microsoft account data
 
@@ -81,7 +82,7 @@ When you add an Outlook account, you sign in with Microsoft in your browser and 
 
 ## Never collected
 
-Email addresses, names, subjects, mail text, attachments, contacts, folder names, mail server names, IP addresses.
+Email addresses, names, subjects, mail text, attachments, contacts, folder names, mail server names, IP addresses. (A service you ask a logo from sees your IP address, as any website does; the emails project receives nothing.)
 
 ## Where your data lives
 

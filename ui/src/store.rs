@@ -40,6 +40,7 @@ pub const SETTING_KEYS: &[&str] = &[
     "block_trackers",
     "phishing_warnings",
     "brand_logos",
+    "sender_logos",
     "close_to_tray",
     "start_at_login",
     "focused_inbox",

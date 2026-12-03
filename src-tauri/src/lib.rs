@@ -5,6 +5,7 @@ pub mod db;
 pub mod drafts;
 pub mod error;
 pub mod imap;
+pub mod logos;
 pub mod model;
 pub mod oauth;
 pub mod parse;
@@ -694,6 +695,29 @@ async fn unsubscribe(app: AppHandle, state: State<'_, AppState>, id: i64) -> Res
     }
 }
 
+/// The logo of the domain an address belongs to, as a `data:` address; None when there is
+/// none, or when downloading logos is not switched on.
+#[tauri::command]
+async fn sender_logo(state: State<'_, AppState>, address: String) -> Result<Option<String>> {
+    let Some(domain) = logos::lookup_domain(&address) else { return Ok(None) };
+    let known = {
+        let conn = db::lock(&state.reader);
+        if db::get_setting(&conn, logos::SETTING)?.as_deref() != Some("on") {
+            return Ok(None);
+        }
+        logos::cached(&conn, &domain, now())?
+    };
+    if let Some(known) = known {
+        return Ok(known.map(|logo| logo.data_url()));
+    }
+    let answer = logos::fetch(&domain).await;
+    logos::remember(&db::lock(&state.db), &domain, &answer, now())?;
+    Ok(match answer {
+        logos::Answer::Found(logo) => Some(logo.data_url()),
+        _ => None,
+    })
+}
+
 #[tauri::command]
 async fn list_messages(state: State<'_, AppState>, folder_id: i64, focused: Option<bool>, limit: u32, offset: u32, only: Option<String>) -> Result<Vec<MessageSummary>> {
     db::list_filtered(&db::lock(&state.reader), folder_id, focused, only.as_deref(), limit.min(500), offset, now())
@@ -983,6 +1007,7 @@ async fn remove_account(app: AppHandle, state: State<'_, AppState>, id: i64) -> 
     {
         let _removing = state.credentials.lock().await;
         db::delete_account(&db::lock(&db), id)?;
+        logos::forget_all(&db::lock(&db))?;
         state.tokens.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&id);
         forget_password(address).await;
     }
@@ -1319,7 +1344,7 @@ fn get_setting(state: State<'_, AppState>, key: String) -> Result<Option<String>
 const UI_SETTINGS: &[&str] = &[
     "blocked_senders", "block_trackers", "body_days", "brand_logos", "close_to_tray", "collapsed_accounts", "density", "focused_inbox", "font",
     "google_client_id", "google_client_secret", "image_senders", "inboxes_expanded", "language", "microsoft_client_id", "notifications", "onboarded",
-    "phishing_warnings", "remote_images", "seen_version", "start_at_login", "text_size", "theme", "thread_collapsed", "time_format", "undo_seconds",
+    "phishing_warnings", "remote_images", "seen_version", "sender_logos", "start_at_login", "text_size", "theme", "thread_collapsed", "time_format", "undo_seconds",
 ];
 
 /// Longest value the interface may store in one setting (lists of senders included).
@@ -1900,6 +1925,7 @@ pub fn run() {
             reorder_accounts,
             update_account,
             sync_now,
+            sender_logo,
             send_message,
             cancel_send,
             list_outbox,

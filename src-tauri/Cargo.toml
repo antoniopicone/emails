@@ -26,6 +26,8 @@ webpki-roots = "1.0.12"
 futures = "0.3.34"
 mail-parser = { version = "0.11.9", features = ["full_encoding"] }
 ammonia = "4.0.3"
+# The public list of domain endings: which part of a host name is the sender's own (src/logos.rs).
+psl = "2"
 # Passwords live in the system store: the secret service on Linux, the Keychain on macOS,
 # the Credential Manager on Windows.
 keyring = { version = "3.6.3", features = ["async-secret-service", "tokio", "crypto-rust", "apple-native", "windows-native"] }

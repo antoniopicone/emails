@@ -1,11 +1,15 @@
 //! Small building blocks shared by every part of the interface.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use leptos::ev;
 use leptos::prelude::*;
+use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
 
+use crate::api;
 use crate::brands::{brand_for, is_light};
 use crate::i18n::{t, tf};
 use crate::icons::{self, Icon, IconData};
@@ -85,9 +89,38 @@ pub fn Marked(#[prop(into)] text: String, #[prop(into)] query: String) -> impl I
         .collect_view()
 }
 
-/// The sender's picture: a company logo when the address belongs to a well-known company
-/// and the account's mail server confirmed the sender, else initials. An address alone
-/// proves nothing: anyone can write one.
+thread_local! {
+    /// Logos already asked for in this run, by the domain of the address.
+    static LOGOS: RefCell<HashMap<String, ArcRwSignal<Option<String>>>> = RefCell::default();
+}
+
+/// The downloaded logo for an address; empty until the engine has answered, and for good
+/// when there is none.
+fn downloaded_logo(address: &str) -> ArcRwSignal<Option<String>> {
+    LOGOS.with(|logos| {
+        logos
+            .borrow_mut()
+            .entry(crate::brands::domain_of(address))
+            .or_insert_with(|| {
+                let logo = ArcRwSignal::new(None);
+                let (answer, address) = (logo.clone(), address.to_string());
+                spawn_local(async move {
+                    if let Ok(Some(url)) = api::sender_logo(&address).await {
+                        answer.set(Some(url));
+                    }
+                });
+                logo
+            })
+            .clone()
+    })
+}
+
+/// The sender's picture: the logo of a company, or of the sender's domain, when the
+/// account's mail server confirmed the sender, else initials. An address alone proves
+/// nothing: anyone can write one.
+/// The setting that switches downloading logos on; the engine checks it too.
+const LOGO_SETTING: &str = "sender_logos";
+
 #[component]
 pub fn Avatar(
     #[prop(into)] name: String,
@@ -104,11 +137,17 @@ pub fn Avatar(
         .collect();
     move || {
         let server = store.auth_server(account_id);
-        let brand = (store.on("brand_logos")
-            && !address.is_empty()
-            && sender_confirmed(auth.as_deref(), server.as_deref()))
-        .then(|| brand_for(&address))
-        .flatten();
+        let confirmed = !address.is_empty() && sender_confirmed(auth.as_deref(), server.as_deref());
+        let brand = (confirmed && store.on("brand_logos")).then(|| brand_for(&address)).flatten();
+        // Only when switched on: asking tells the icon services which domains write.
+        let downloaded = (confirmed && brand.is_none() && store.setting(LOGO_SETTING).as_deref() == Some("on"))
+            .then(|| downloaded_logo(&address).get())
+            .flatten();
+        if let Some(url) = downloaded {
+            // The SVG logos come on their own rounded square; the others get a white one.
+            let class = if url.starts_with("data:image/svg") { "avatar avatar-image" } else { "avatar avatar-image avatar-tile" };
+            return view! { <div class=class><img src=url alt="" /></div> }.into_any();
+        }
         match brand {
             Some(brand) => view! {
                 <div class="avatar" style=format!("background:#{}", brand.hex) title=brand.title.clone()>

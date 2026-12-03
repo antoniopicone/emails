@@ -40,6 +40,9 @@ pub async fn update_account(id: i64, display_name: &str, label: &str) -> R<()> {
 pub async fn reorder_accounts(ids: &[i64]) -> R<()> {
     invoke("reorder_accounts", &json!({ "ids": ids })).await
 }
+pub async fn sender_logo(address: &str) -> R<Option<String>> {
+    invoke("sender_logo", &json!({ "address": address })).await
+}
 pub async fn sync_now() -> R<()> {
     call("sync_now").await
 }

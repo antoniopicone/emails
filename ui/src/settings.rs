@@ -780,7 +780,9 @@ fn Privacy() -> impl IntoView {
         <Options label=t("Warn about suspicious mail") key="phishing_warnings" default="on" on_means_not_off=true options=on_off() />
         <Note text="A warning appears when your mail server could not confirm the sender, when the sender's name claims to be a company the address does not belong to, when a link shows one site but leads to another, or when an address imitates ordinary letters with look-alike ones from another alphabet." />
         <Options label=t("Company logos for well-known senders") key="brand_logos" default="on" on_means_not_off=true options=on_off() />
-        <Note text="The logos are part of emails, so nothing is looked up online. A logo appears only when the address belongs to that company and your mail server confirmed the sender; while emails is still learning which server that is, or if yours does no such checks, senders keep their initials." />
+        <Note text="These logos are part of emails, so nothing is looked up online. A logo appears only when the address belongs to that company and your mail server confirmed the sender; while emails is still learning which server that is, or if yours does no such checks, senders keep their initials." />
+        <Options label=t("Download logos of senders' domains") key="sender_logos" default="off" on_means_not_off=false options=on_off() />
+        <Note text="When on, emails asks favicons.page and favicon.vemetric.com for the logo of a confirmed sender's domain, such as example.com, never for an address or a message. Those services learn which domains write to you. Logos are kept for three months; personal addresses keep their initials." />
         <Options label=t("Load pictures from the internet") key="remote_images" default="off" on_means_not_off=false options=on_off() />
         <Note text="When on, pictures load as soon as a message opens and no button is shown above it. Senders can then tell that you opened their message." />
         <div class="sub-title">{t("Blocked senders")}</div>
