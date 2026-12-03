@@ -6,9 +6,10 @@
 //! the lists that ask for it. Everything else (keys, the scroll bar, scrollIntoView) still
 //! scrolls the element itself; the next wheel turn starts from wherever it is.
 //!
-//! `Motion` holds the physics and knows nothing of the page. Its rule for smoothness: the
-//! speed never jumps. While a touchpad is sending, the speed follows the rate of its
-//! events; when they stop, that speed is where the coasting starts.
+//! `Motion` holds the physics and knows nothing of the page. While the fingers are on a
+//! touchpad the list is exactly where they put it, with no smoothing that would make it
+//! lag; when the events stop, their rate is the speed at which the coasting starts. Only a
+//! mouse wheel's clicks are turned into a glide.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -18,14 +19,17 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{HtmlElement, HtmlIFrameElement, WheelEvent, WheelEventInit};
 
+/// A first event smaller than this (px) comes from fingers; a wheel click is larger.
+const CLICK_PX: f64 = 40.0;
 /// Events closer together than this (ms, on average) are a stream from a touchpad.
 const STREAM_GAP: f64 = 25.0;
 /// The fingers have left once nothing arrived for this long.
 const RELEASE_MS: f64 = 40.0;
 /// The rate of a stream is measured over this long.
 const WINDOW_MS: f64 = 100.0;
-/// How quickly the speed follows that rate.
-const FOLLOW_MS: f64 = 25.0;
+/// With no event for this long (and longer than the stream's usual gap), the list moves on
+/// at the stream's rate, so it does not stand still before the coasting starts.
+const LATE_MS: f64 = 18.0;
 /// Fading of the speed: after a flick, after a slow drag, after a wheel click.
 const COAST_MS: f64 = 325.0;
 const SETTLE_MS: f64 = 90.0;
@@ -48,8 +52,10 @@ struct Motion {
     v: f64,
     /// Recent events as (time, px).
     samples: VecDeque<(f64, f64)>,
-    /// A touchpad stream is being followed.
+    /// A touchpad is being followed.
     tracking: bool,
+    /// Distance moved ahead of the events while one was late; the next ones owe it.
+    lead: f64,
     /// How the speed fades once nothing is followed.
     fade: f64,
     /// May this movement stretch the list at its ends? A wheel click may not.
@@ -65,14 +71,17 @@ impl Motion {
         self.samples.back().map_or(f64::MIN, |s| s.0)
     }
 
-    fn input(&mut self, now: f64, px: f64) {
+    /// Take in a wheel event of `px`, in a list that scrolls 0..=max.
+    fn input(&mut self, now: f64, px: f64, max: f64) {
         // Turning the other way, or coming after a pause, is a new movement.
         if self.v * px < 0.0 {
             self.v = 0.0;
+            self.lead = 0.0;
             self.samples.clear();
             self.tracking = false;
         }
         if now - self.last_input() > WINDOW_MS {
+            self.lead = 0.0;
             self.samples.clear();
             self.tracking = false;
         }
@@ -80,15 +89,39 @@ impl Motion {
         while self.samples.len() > 2 && now - self.samples[0].0 > WINDOW_MS {
             self.samples.pop_front();
         }
-        let n = self.samples.len();
-        if n >= 3 && (now - self.samples[0].0) / ((n - 1) as f64) < STREAM_GAP {
+        if !self.tracking {
+            let stream = self.samples.len() >= 2 && self.gap() < STREAM_GAP;
+            if px.abs() >= CLICK_PX && !stream {
+                // A wheel click: a push that fades, covering exactly `px`.
+                self.v += px / CLICK_MS;
+                self.fade = CLICK_MS;
+                return;
+            }
+            // Fingers. Whatever was still to be glided is covered at once.
+            if stream {
+                self.follow(self.v * self.fade, max);
+            }
             self.tracking = true;
             self.bounce = true;
         }
-        if !self.tracking {
-            // The first events and single clicks: a push that fades, covering exactly `px`.
-            self.v += px / CLICK_MS;
-            self.fade = CLICK_MS;
+        let owed = if self.lead * px > 0.0 { self.lead.abs().min(px.abs()) * px.signum() } else { 0.0 };
+        self.lead -= owed;
+        self.follow(px - owed, max);
+        self.v = self.rate();
+    }
+
+    /// Move with the fingers; beyond an end the pull meets resistance.
+    fn follow(&mut self, px: f64, max: f64) {
+        let past = self.u - self.u.clamp(0.0, max);
+        self.u += if past * px > 0.0 { px * 0.3 } else { px };
+        self.u = self.u.clamp(-4.0 * STRETCH, max + 4.0 * STRETCH);
+    }
+
+    /// The average time between the recent events.
+    fn gap(&self) -> f64 {
+        match (self.samples.front(), self.samples.back()) {
+            (Some(first), Some(last)) if self.samples.len() > 1 => (last.0 - first.0) / (self.samples.len() - 1) as f64,
+            _ => f64::MAX,
         }
     }
 
@@ -104,14 +137,19 @@ impl Motion {
     fn frame(&mut self, now: f64, dt: f64, max: f64) -> bool {
         if self.tracking && now - self.last_input() > RELEASE_MS {
             self.tracking = false;
+            self.lead = 0.0;
+            // Two events are too few to tell how fast the fingers were.
+            self.v = if self.samples.len() >= 3 { self.rate() } else { 0.0 };
             self.fade = if self.v.abs() > FLICK { COAST_MS } else { SETTLE_MS };
         }
         let past = self.u - self.u.clamp(0.0, max);
         if self.tracking {
-            // Beyond an end the pull meets resistance.
-            let target = if past * self.rate() > 0.0 { self.rate() * 0.3 } else { self.rate() };
-            self.v += (target - self.v) * (1.0 - (-dt / FOLLOW_MS).exp());
-            self.u += self.v * dt;
+            // The events have already moved the list; only a late one is anticipated.
+            if self.samples.len() >= 3 && now - self.last_input() > LATE_MS.max(1.5 * self.gap()) {
+                let ahead = self.rate() * dt;
+                self.lead += ahead;
+                self.follow(ahead, max);
+            }
         } else if past == 0.0 {
             let kept = (-dt / self.fade).exp();
             self.u += self.v * self.fade * (1.0 - kept);
@@ -240,7 +278,8 @@ pub fn attach(el: HtmlElement) {
                 r.last_frame = now;
                 r.running = true;
             }
-            r.motion.input(now, px);
+            let max = f64::from((el.scroll_height() - el.client_height()).max(0));
+            r.motion.input(now, px, max);
             drop(r);
             if start {
                 next(&frame);
@@ -293,7 +332,7 @@ mod tests {
         loop {
             now += FRAME;
             while let Some(&&(at, px)) = pending.peek().filter(|e| e.0 <= now) {
-                motion.input(at, px);
+                motion.input(at, px, max);
                 pending.next();
             }
             let done = motion.frame(now, FRAME, max);
@@ -318,21 +357,39 @@ mod tests {
     }
 
     #[test]
-    fn a_flick_moves_evenly_and_coasts_without_a_hitch() {
+    fn the_list_is_where_the_fingers_put_it() {
+        let mut motion = Motion::start(0.0);
+        let mut sent = 0.0;
+        for (at, px) in touchpad(400.0, 1.0) {
+            motion.input(at, px, 100_000.0);
+            sent += px;
+            // At once, from the very first event, and without waiting for a frame.
+            assert!((motion.u - sent).abs() < 0.001, "{at}: {} instead of {sent}", motion.u);
+        }
+    }
+
+    #[test]
+    fn a_flick_coasts_on_without_a_hitch() {
         let frames = play(&touchpad(400.0, 1.0), 0.0, 100_000.0);
         let steps: Vec<(f64, f64)> = frames.windows(2).map(|w| (w[1].0, w[1].1 - w[0].1)).collect();
-        // While the fingers move: every frame close to 1 px/ms.
-        for (at, step) in steps.iter().filter(|s| s.0 > 150.0 && s.0 < 400.0) {
-            assert!((step / FRAME - 1.0).abs() < 0.2, "{at}: {step}");
+        // After the fingers leave: no standstill while that is noticed, then the speed only falls.
+        let after: Vec<_> = steps.iter().filter(|s| s.0 > 420.0).collect();
+        for step in after.iter().take(5) {
+            assert!(step.1 > 0.6 * FRAME && step.1 < 1.3 * FRAME, "{}: {}", step.0, step.1);
         }
-        // After they leave: the speed only falls, and gently.
-        for pair in steps.iter().filter(|s| s.0 > 400.0).collect::<Vec<_>>().windows(2) {
-            let (before, after) = (pair[0].1, pair[1].1);
-            assert!(after <= before * 1.08 + 0.01, "{}: speeds up {before} -> {after}", pair[1].0);
-            assert!(after >= before * 0.85 - 0.5, "{}: drops {before} -> {after}", pair[1].0);
+        for pair in after.windows(2) {
+            assert!(pair[1].1 <= pair[0].1 * 1.15 + 0.01, "{}: speeds up {} -> {}", pair[1].0, pair[0].1, pair[1].1);
         }
         let total = frames.last().unwrap().1;
         assert!(total > 600.0 && total < 900.0, "{total}");
+    }
+
+    #[test]
+    fn a_fast_flick_loses_none_of_its_first_event() {
+        let mut motion = Motion::start(0.0);
+        motion.input(0.0, 60.0, 10_000.0);
+        motion.input(8.0, 60.0, 10_000.0);
+        assert!((motion.u - 120.0).abs() < 0.001, "{}", motion.u);
     }
 
     #[test]
