@@ -1,17 +1,17 @@
 //! Drafts are kept on the server too. Against the local Dovecot test server:
-//! `OPENWREN_TEST_IMAP=127.0.0.1:3143 cargo test --test drafts_sync`
+//! `EMAILS_TEST_IMAP=127.0.0.1:3143 cargo test --test drafts_sync`
 
 use std::sync::{Arc, Mutex};
 
-use openwren_lib::db::{self, Db};
-use openwren_lib::model::{AccountSettings, ImapSettings, Security};
-use openwren_lib::sync::{self, Silent};
-use openwren_lib::{imap, store};
+use emails_lib::db::{self, Db};
+use emails_lib::model::{AccountSettings, ImapSettings, Security};
+use emails_lib::sync::{self, Silent};
+use emails_lib::{imap, store};
 
 #[tokio::test]
 async fn a_draft_is_uploaded_replaced_and_removed() {
-    let Ok(target) = std::env::var("OPENWREN_TEST_IMAP") else {
-        eprintln!("OPENWREN_TEST_IMAP not set; skipping");
+    let Ok(target) = std::env::var("EMAILS_TEST_IMAP") else {
+        eprintln!("EMAILS_TEST_IMAP not set; skipping");
         return;
     };
     let (host, port) = target.split_once(':').unwrap();

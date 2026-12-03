@@ -1,8 +1,8 @@
-//! Starting OpenWren when the user logs in.
+//! Starting emails when the user logs in.
 //!
-//! Linux desktops start every entry in `~/.config/autostart`. OpenWren keeps one
+//! Linux desktops start every entry in `~/.config/autostart`. emails keeps one
 //! file there while the "start_at_login" setting is on (the default) and removes
-//! it when the setting is switched off. The entry starts OpenWren with `--hidden`,
+//! it when the setting is switched off. The entry starts emails with `--hidden`,
 //! so it goes straight to the tray and only announces new mail.
 //!
 //! On macOS and Windows the autostart plugin does the same with a login item or a
@@ -11,12 +11,10 @@
 
 use std::path::{Path, PathBuf};
 
-/// The argument that starts OpenWren in the tray, without showing its window.
+/// The argument that starts emails in the tray, without showing its window.
 pub const HIDDEN: &str = "--hidden";
 
 const FILE: &str = "emails.desktop";
-/// The entry's name before the app was renamed "emails"; removed when the new one is written.
-const OLD_FILE: &str = "openwren.desktop";
 
 /// `~/.config/autostart/emails.desktop`, or None when the home folder is unknown.
 fn entry_path() -> Option<PathBuf> {
@@ -66,8 +64,6 @@ pub fn apply(_app: &tauri::AppHandle, enabled: bool) {
         return;
     }
     let Some(path) = entry_path() else { return };
-    // An entry under the old name would start the app a second time, or a program that is gone.
-    let _ = std::fs::remove_file(path.with_file_name(OLD_FILE));
     if let Err(e) = write(&path, enabled) {
         eprintln!("Could not update {}: {e}", path.display());
     }
@@ -110,13 +106,13 @@ mod tests {
 
     #[test]
     fn exec_line_quotes_the_program() {
-        let text = entry(Path::new("/opt/Open Wren/open$wren 100%"));
-        assert!(text.contains("Exec=\"/opt/Open Wren/open\\$wren 100%%\" --hidden\n"), "{text}");
+        let text = entry(Path::new("/opt/My Mail/e$mails 100%"));
+        assert!(text.contains("Exec=\"/opt/My Mail/e\\$mails 100%%\" --hidden\n"), "{text}");
     }
 
     #[test]
     fn writes_and_removes_the_entry() {
-        let dir = std::env::temp_dir().join(format!("openwren-autostart-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("emails-autostart-{}", std::process::id()));
         let path = dir.join("autostart").join(FILE);
         write(&path, true).unwrap();
         assert!(std::fs::read_to_string(&path).unwrap().contains(HIDDEN));

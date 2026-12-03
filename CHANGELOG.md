@@ -8,7 +8,7 @@
 
 ## 0.1.12
 
-- A `mailto:` link in a message opens OpenWren's own composer, filled with the recipient, copy, subject and text only. It used to go to the system mail program with all its parameters, and some programs attach local files when a link asks them to.
+- A `mailto:` link in a message opens emails's own composer, filled with the recipient, copy, subject and text only. It used to go to the system mail program with all its parameters, and some programs attach local files when a link asks them to.
 - The phishing warnings catch more tricks: a company name anywhere in the sender name ("Service PayPal", "PayPal-Support", "PayPal Inc."), names spelt with look-alike letters ("PayPaI" with a capital i, "Micr0soft"), addresses that imitate a company's ("paypa1.com"), and companies without a logo such as Microsoft, Amazon and DHL.
 - Sites on shared hosting (github.io, pages.dev and the like) are told apart, using the Public Suffix List bundled with the app.
 - Senders are harder to fake as "confirmed". For Gmail, only Google's own checks count. For other providers, the server whose checks are believed is learned only from at least 50 messages, and it must have checked at least 80% of them; it used to take 5 messages and half. Settings, Accounts shows which server it is. Until an account has enough checked mail, its senders show as not confirmed and without company logos.
@@ -18,10 +18,10 @@
 - "None (not secure)" now works only for a mail server on this computer, as the setting always said.
 - Removing a Google account asks Google to cancel its access; before, the sign-in stayed valid at Google.
 - Files chosen for attaching are forgotten after a week unless a draft still attaches them, and unsubscribe requests refuse a few more special address ranges.
-- The anonymous usage count is now a choice you make. The welcome screen asks in the maintainer's own words, with neither answer picked and a "See what is sent" link that lists everything the request contains; nothing is sent until you say yes. If you already use OpenWren, your setting stays as it was.
+- The anonymous usage count is now a choice you make. The welcome screen asks in the maintainer's own words, with neither answer picked and a "See what is sent" link that lists everything the request contains; nothing is sent until you say yes. If you already use emails, your setting stays as it was.
 - The usage count sends less: the major system version ("ubuntu-24") and the month of installation, instead of the full version and the week. PRIVACY.md no longer says that two requests can never be linked: on an uncommon system the facts in them may be shared by only a few installations.
-- The last welcome page and a new Sponsor page in Settings say how to sponsor OpenWren on GitHub.
-- The mail cleaner (ammonia) is updated to 4.2.5, which fixes a flaw in handling SVG and MathML. OpenWren does not allow those tags in mail, so it was not affected.
+- The last welcome page and a new Sponsor page in Settings say how to sponsor emails on GitHub.
+- The mail cleaner (ammonia) is updated to 4.2.5, which fixes a flaw in handling SVG and MathML. emails does not allow those tags in mail, so it was not affected.
 - If you used version 0.1.0, which stored mail unencrypted: later versions encrypted the database, but the disk space of the old unencrypted file is only overwritten over time.
 
 ## 0.1.11
@@ -44,14 +44,14 @@
 
 ## 0.1.8
 
-- A sent message's copy in Sent is saved even when the server had closed the idle connection; if it still cannot be saved, OpenWren says so.
+- A sent message's copy in Sent is saved even when the server had closed the idle connection; if it still cannot be saved, emails says so.
 - Send problems are written to the system log.
 
 ## 0.1.7
 
 - Forwarding a message takes its attachments along; remove any you do not want to send.
 - The forwarded message is text in the editor, so you can shorten or correct it before sending.
-- After an update, OpenWren shows what is new.
+- After an update, emails shows what is new.
 
 ## 0.1.6
 
@@ -64,7 +64,7 @@
 
 ## 0.1.4
 
-- OpenWren tells you when a new version is out, in the sidebar and in Settings, About.
+- emails tells you when a new version is out, in the sidebar and in Settings, About.
 - On Windows, macOS and the AppImage it installs the update for you, after checking its signature.
 - Windows and macOS versions are part of every release; the macOS one runs on Apple silicon and Intel.
 - A file attached to a message you are writing opens with a click on its name.
@@ -85,8 +85,8 @@ Security fixes from a review before the public release.
 
 ## 0.1.1
 
-- The package is now called `openwren` (0.1.0 was published as `open-wren`), with a proper description and maintainer.
-- OpenWren starts in the tray when you log in; switch it off in Settings → Notifications. The login entry is skipped once the program is uninstalled.
+- The package has a proper name, description and maintainer.
+- emails starts in the tray when you log in; switch it off in Settings → Notifications. The login entry is skipped once the program is uninstalled.
 - Signatures: one table says which accounts use a signature for new mail and for replies; changes save by themselves.
 - Links in a message open in the browser; the conversation list can be folded.
 

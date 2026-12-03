@@ -9,6 +9,7 @@ use crate::actions::{message_menu, move_items, snooze_items};
 use crate::api;
 use crate::components::{
     file_size, modifier, value_of, Avatar, Button, CategoryDot, IconButton, Marked, Menu, MenuItem,
+    Place, PopupMenu,
 };
 use crate::composer::Composer;
 use crate::dates::{self, long_time, short_time};
@@ -16,7 +17,7 @@ use crate::dom::paragraphs;
 use crate::html_body::HtmlBody;
 use crate::i18n::{t, tf};
 use crate::icons::{self, Icon};
-use crate::model::{MessageDetail, MoveTarget};
+use crate::model::{Draft, MessageDetail, MoveTarget};
 use crate::privacy::{auth_problem, clean_mail, name_problem, sender_confirmed, Cleaned};
 use crate::store::{subject_or_none, use_store, Dialog, ReplyKind, SelectMode};
 
@@ -298,11 +299,62 @@ fn AttachmentChip(id: i64, index: usize, name: String, size: i64) -> impl IntoVi
     }
 }
 
+/// The sender's address in the message header. A click or a right-click offers what can
+/// be done with it.
+#[component]
+fn SenderAddress(address: String, message_id: i64, account_id: i64) -> impl IntoView {
+    let store = use_store();
+    let menu: RwSignal<Option<Place>> = RwSignal::new(None);
+    let open = move |e: ev::MouseEvent| {
+        e.prevent_default();
+        menu.set(Some(Place { x: e.client_x() as f64, y: e.client_y() as f64, from_right: false }));
+    };
+    let items = {
+        let address = address.clone();
+        move || {
+            let (copy, write, search) = (address.clone(), address.clone(), address.clone());
+            vec![
+                MenuItem::action(t("Copy address"), Some(icons::COPY), move || {
+                    let text = copy.clone();
+                    spawn_local(async move {
+                        let copied = match web_sys::window().map(|w| w.navigator().clipboard()) {
+                            Some(c) => wasm_bindgen_futures::JsFuture::from(c.write_text(&text)).await.is_ok(),
+                            None => false,
+                        };
+                        store.show_toast(if copied { t("Copied") } else { t("Could not copy. Select the text and copy it.") }, None, None);
+                    });
+                }),
+                MenuItem::action(t("New mail to this address"), Some(icons::PENCIL), move || {
+                    store.compose(Draft { account_id, to: write.clone(), ..Default::default() })
+                }),
+                MenuItem::action(t("Search for this address"), Some(icons::SEARCH), move || {
+                    // In a narrow window the message hides the list with the results.
+                    let narrow = web_sys::window().and_then(|w| w.inner_width().ok()).and_then(|v| v.as_f64()).is_some_and(|w| w < 900.0);
+                    if narrow {
+                        store.close_message();
+                    }
+                    store.set_query(search.clone());
+                }),
+                MenuItem::Divider,
+                MenuItem::danger(t("Block sender"), Some(icons::BAN), move || store.block_sender(message_id, false)),
+            ]
+        }
+    };
+    (!address.is_empty()).then(move || {
+        view! {
+            <button type="button" class="sender-address" aria-haspopup="menu" on:click=open on:contextmenu=open>{address.clone()}</button>
+            {move || menu.get().map(|place| view! { <PopupMenu place=place items=items() on_close=move || menu.set(None) /> })}
+        }
+    })
+}
+
 /// The message itself, once loaded.
 #[component]
 fn Message(m: MessageDetail) -> impl IntoView {
     let store = use_store();
     let id = m.id;
+    let scroller = NodeRef::<html::Section>::new();
+    scroller.on_load(|el| crate::kinetic::attach(el.into()));
     let query = move || store.query.with(|q| q.trim().to_string());
     let auth_server = store.auth_server(m.account_id);
     let is_draft = store
@@ -355,11 +407,6 @@ fn Message(m: MessageDetail) -> impl IntoView {
             .collect();
         let (id, unread, flagged, pinned) = (s.id, s.unread, s.flagged, s.pinned);
         let mut items = vec![
-            MenuItem::action(
-                t("Reply all"),
-                Some(icons::ARROW_BACK_UP_DOUBLE),
-                move || store.reply(ReplyKind::ReplyAll, String::new()),
-            ),
             MenuItem::Sub {
                 label: t("Move to"),
                 icon: Some(icons::FOLDER_SHARE),
@@ -441,14 +488,29 @@ fn Message(m: MessageDetail) -> impl IntoView {
     };
 
     view! {
-        <section class="reading" aria-label=t("Reading pane")>
-            // The three everyday actions on the left; filing on the right; everything else under "More".
+        <section class="reading" node_ref=scroller aria-label=t("Reading pane")>
+            <div class="scroll-body">
+            // Filing and answering on the left; everything else under "More".
             <div class="message-tools" role="toolbar" aria-label=t("Message actions")>
                 // Shown only in a narrow window, where the message hides the list.
                 <IconButton label=t("Back") icon=icons::ARROW_LEFT class="back-to-list" on_click=move |_| store.close_message() />
                 <IconButton label=t("Archive") icon=icons::ARCHIVE on_click=move |_| store.move_messages(vec![id], MoveTarget::Role("archive")) />
                 <IconButton label=t("Delete") icon=icons::TRASH on_click=move |_| store.delete_messages(vec![id]) />
                 <Menu label=t("Snooze") icon=icons::CLOCK items=Callback::new(move |_| snooze_items(store, id)) />
+                // Answering: everyone, the sender, or someone else. A draft is not answered.
+                {(!is_draft).then(|| view! {
+                    <IconButton label=t("Reply all") icon=icons::ARROW_BACK_UP_DOUBLE on_click=move |_| store.reply(ReplyKind::ReplyAll, String::new()) />
+                    <IconButton label=t("Reply") icon=icons::ARROW_BACK_UP on_click=move |_| {
+                        // Jump to the reply box at the bottom and start typing there.
+                        if let Some(b) = crate::dom::by_id("quick-reply") {
+                            let options = web_sys::ScrollIntoViewOptions::new();
+                            options.set_block(web_sys::ScrollLogicalPosition::Nearest);
+                            b.scroll_into_view_with_scroll_into_view_options(&options);
+                            let _ = b.focus();
+                        }
+                    } />
+                })}
+                <IconButton label=t("Forward") icon=icons::ARROW_FORWARD_UP on_click=move |_| store.reply(ReplyKind::Forward, String::new()) />
                 // Flag and pin show here only while set, so they can be cleared with one click.
                 <Show when=flagged>
                     <IconButton label=t("Remove flag") icon=icons::FLAG active=true on_click=move |_| store.set_flags(id, None, Some(false), None) />
@@ -457,18 +519,6 @@ fn Message(m: MessageDetail) -> impl IntoView {
                     <IconButton label=t("Unpin") icon=icons::PIN active=true on_click=move |_| store.set_flags(id, None, None, Some(false)) />
                 </Show>
                 <div class="push row">
-                    {(!is_draft).then(|| view! {
-                        <IconButton label=t("Reply") icon=icons::ARROW_BACK_UP on_click=move |_| {
-                            // Jump to the reply box at the bottom and start typing there.
-                            if let Some(b) = crate::dom::by_id("quick-reply") {
-                                let options = web_sys::ScrollIntoViewOptions::new();
-                                options.set_block(web_sys::ScrollLogicalPosition::Nearest);
-                                b.scroll_into_view_with_scroll_into_view_options(&options);
-                                let _ = b.focus();
-                            }
-                        } />
-                    })}
-                    <IconButton label=t("Forward") icon=icons::ARROW_FORWARD_UP on_click=move |_| store.reply(ReplyKind::Forward, String::new()) />
                     <Menu label=t("More actions") icon=icons::DOTS align_right=true items=more_items />
                 </div>
             </div>
@@ -513,8 +563,8 @@ fn Message(m: MessageDetail) -> impl IntoView {
                 <Avatar name=m.from_name.clone() address=m.from_address.clone() auth=m.auth.clone().unwrap_or_default() account_id=m.account_id />
                 <div class="grow">
                     <div class="selectable truncate">
-                        <span>{m.from_name.clone()}</span>
-                        {(!m.from_address.is_empty() && m.from_address != m.from_name).then(|| view! { <span class="faint">{format!(" {}", m.from_address)}</span> })}
+                        {(m.from_address != m.from_name).then(|| view! { <span>{m.from_name.clone()}" "</span> })}
+                        <SenderAddress address=m.from_address.clone() message_id=id account_id=m.account_id />
                     </div>
                     <div class="truncate small faint">{to_line}</div>
                 </div>
@@ -533,7 +583,7 @@ fn Message(m: MessageDetail) -> impl IntoView {
             }}
 
             {match body_html {
-                Some(html) => view! { <HtmlBody html=html note=html_note.unwrap_or_default() sender=sender confirmed=confirmed /> }.into_any(),
+                Some(html) => view! { <HtmlBody html=html sender=sender confirmed=confirmed /> }.into_any(),
                 None => {
                     let plain = m.plain.clone();
                     view! { <div class="selectable plain-body">{move || view! { <PlainText text=plain.clone() query=query() /> }}</div> }.into_any()
@@ -546,7 +596,11 @@ fn Message(m: MessageDetail) -> impl IntoView {
                 </div>
             })}
 
+            // What was removed from the message, said after it and before the reply box.
+            {html_note.map(|n| view! { <p class="small faint pad-x privacy-note">{n}</p> })}
+
             {(!is_draft).then(|| view! { <QuickReply to=reply_to /> })}
+            </div>
         </section>
     }
 }
@@ -618,8 +672,8 @@ pub fn ReadingPane() -> impl IntoView {
             true => view! { <OpenMessage /> }.into_any(),
             false => view! {
                 <Centered>
-                    <Icon icon=icons::MAIL size=36 stroke=1.25 />
-                    {if store.message_id.get().is_none() { t("Select a message to read it") } else { t("Loading…") }}
+                    <Icon icon=icons::MAIL size=64 stroke=1.0 />
+                    <p class="hint-big">{if store.message_id.get().is_none() { t("Select a message to read it") } else { t("Loading…") }}</p>
                 </Centered>
             }
             .into_any(),

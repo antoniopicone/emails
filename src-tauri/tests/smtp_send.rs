@@ -1,9 +1,9 @@
 //! Sending through the local SMTP test sink, which delivers into Dovecot.
 //! Needs `sh tests/mail-server.sh`; run with
-//! `OPENWREN_TEST_IMAP=127.0.0.1:3143 OPENWREN_TEST_SMTP=127.0.0.1:3025 cargo test --test smtp_send`.
+//! `EMAILS_TEST_IMAP=127.0.0.1:3143 EMAILS_TEST_SMTP=127.0.0.1:3025 cargo test --test smtp_send`.
 
-use openwren_lib::model::{Security, ServerSettings};
-use openwren_lib::{imap, parse, smtp};
+use emails_lib::model::{Security, ServerSettings};
+use emails_lib::{imap, parse, smtp};
 
 fn server(var: &str, user: &str) -> Option<ServerSettings> {
     let target = std::env::var(var).ok()?;
@@ -13,8 +13,8 @@ fn server(var: &str, user: &str) -> Option<ServerSettings> {
 
 #[tokio::test]
 async fn a_sent_message_arrives_with_its_attachment() {
-    let (Some(smtp_settings), Some(imap_settings)) = (server("OPENWREN_TEST_SMTP", "katy@work.test"), server("OPENWREN_TEST_IMAP", "receiver@work.test")) else {
-        eprintln!("OPENWREN_TEST_SMTP / OPENWREN_TEST_IMAP not set; skipping");
+    let (Some(smtp_settings), Some(imap_settings)) = (server("EMAILS_TEST_SMTP", "katy@work.test"), server("EMAILS_TEST_IMAP", "receiver@work.test")) else {
+        eprintln!("EMAILS_TEST_SMTP / EMAILS_TEST_IMAP not set; skipping");
         return;
     };
     let secret = smtp::Secret::Password("pass".into());
@@ -28,7 +28,7 @@ async fn a_sent_message_arrives_with_its_attachment() {
         cc: String::new(),
         bcc: String::new(),
         subject: subject.clone(),
-        html: "<p>Hello from <b>OpenWren</b>.</p><p>Kind regards,<br>Katy</p>".into(),
+        html: "<p>Hello from <b>emails</b>.</p><p>Kind regards,<br>Katy</p>".into(),
         in_reply_to: None,
         references: None,
         files: vec![smtp::FilePart { name: "notes.txt".into(), mime_type: "text/plain".into(), data: b"attached text".to_vec() }],
@@ -49,7 +49,7 @@ async fn a_sent_message_arrives_with_its_attachment() {
     assert_eq!(header.from_name, "Katy Reid");
     assert_eq!(header.subject, subject);
     let body = parse::parse_body(raw);
-    assert!(body.html.unwrap().contains("<b>OpenWren</b>"));
+    assert!(body.html.unwrap().contains("<b>emails</b>"));
     assert!(body.plain.contains("Kind regards"));
     assert_eq!(body.attachments.len(), 1);
     assert_eq!(body.attachments[0].name, "notes.txt");

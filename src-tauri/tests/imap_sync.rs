@@ -1,20 +1,20 @@
 //! End-to-end sync against the local Dovecot test server.
 //!
 //! Start the server with `sh tests/mail-server.sh` (from the repository root), then run
-//! `OPENWREN_TEST_IMAP=127.0.0.1:3143 cargo test --test imap_sync -- --nocapture`.
+//! `EMAILS_TEST_IMAP=127.0.0.1:3143 cargo test --test imap_sync -- --nocapture`.
 //! Without that variable the test is skipped, so plain `cargo test` needs no server.
 
 use std::sync::{Arc, Mutex};
 
-use openwren_lib::db::{self, Db};
-use openwren_lib::model::{AccountSettings, ImapSettings, SearchFilters, Security};
-use openwren_lib::sync::{self, Silent};
-use openwren_lib::{imap, store};
+use emails_lib::db::{self, Db};
+use emails_lib::model::{AccountSettings, ImapSettings, SearchFilters, Security};
+use emails_lib::sync::{self, Silent};
+use emails_lib::{imap, store};
 
 const USER: &str = "katy@work.test";
 
 fn settings() -> Option<ImapSettings> {
-    let target = std::env::var("OPENWREN_TEST_IMAP").ok()?;
+    let target = std::env::var("EMAILS_TEST_IMAP").ok()?;
     let (host, port) = target.split_once(':')?;
     Some(ImapSettings { host: host.into(), port: port.parse().ok()?, security: Security::None, username: USER.into() })
 }
@@ -26,7 +26,7 @@ fn filters(date: &str) -> SearchFilters {
 #[tokio::test]
 async fn syncs_reads_and_searches_a_real_mailbox() {
     let Some(imap_settings) = settings() else {
-        eprintln!("OPENWREN_TEST_IMAP not set; skipping");
+        eprintln!("EMAILS_TEST_IMAP not set; skipping");
         return;
     };
     let db: Db = Arc::new(Mutex::new(store::open_in_memory().unwrap()));
@@ -140,7 +140,7 @@ async fn syncs_reads_and_searches_a_real_mailbox() {
     assert!(db::search(&db::lock(&db), "Fresh arrival", &filters("any"), now, 50).unwrap().is_empty());
 
     // ----- moving, undo, deleting -----
-    use openwren_lib::actions;
+    use emails_lib::actions;
     let count = |folder: i64| db::list_messages(&db::lock(&db), folder, None, 1000, 0, i64::MAX).unwrap().len();
     let archive = folders.iter().find(|f| f.role == "archive").unwrap().id;
     let trash = folders.iter().find(|f| f.role == "trash").unwrap().id;
@@ -205,7 +205,7 @@ async fn syncs_reads_and_searches_a_real_mailbox() {
     let root = all.iter().find(|m| m.subject == "Project tracker design doc").unwrap();
     let root_id = db::message_detail(&db::lock(&db), root.id).unwrap().message_id_header.unwrap();
     other_client
-        .append("Sent", Some("(\\Seen)"), None, format!("From: Katy Reid <katy@work.test>\r\nTo: elvia@contoso.example\r\nSubject: Re: Project tracker design doc\r\nMessage-ID: <reply-1@openwren.test>\r\nIn-Reply-To: <{root_id}>\r\nReferences: <{root_id}>\r\n\r\nThanks Elvia.\r\n"))
+        .append("Sent", Some("(\\Seen)"), None, format!("From: Katy Reid <katy@work.test>\r\nTo: elvia@contoso.example\r\nSubject: Re: Project tracker design doc\r\nMessage-ID: <reply-1@emails.test>\r\nIn-Reply-To: <{root_id}>\r\nReferences: <{root_id}>\r\n\r\nThanks Elvia.\r\n"))
         .await
         .unwrap();
     sync::sync_headers(&db, &mut session, account, &Silent).await.unwrap();

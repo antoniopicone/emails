@@ -12,7 +12,7 @@ use crate::i18n::{t, tf};
 use crate::icons;
 use crate::model::{NewAccount, ServerSettings};
 use crate::servers::{apple_imap_username, is_apple_address, is_google_address, is_microsoft_address, is_on_this_computer, is_proton_address};
-use crate::store::{use_store, Dialog};
+use crate::store::use_store;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Server {
@@ -347,7 +347,6 @@ pub fn AddAccount() -> impl IntoView {
     };
     let insecure = move || unencrypted().iter().any(|s| !is_on_this_computer(&s.host));
     let local = move || !unencrypted().is_empty() && !insecure();
-    let settings_link = move || view! { <button type="button" class="link-btn" on:click=move |_| store.open_dialog(Some(Dialog::Settings), Some("accounts"))>{t("Settings")}</button> };
     let chip = move |value: &'static str, label: &'static str| view! { <Chip on=Signal::derive(move || kind.get() == value) on_click=move || change_kind(value)>{label}</Chip> };
 
     view! {
@@ -385,7 +384,7 @@ pub fn AddAccount() -> impl IntoView {
                     <p class="small muted top-gap">
                         {t("Your browser opens so you can sign in with Microsoft. emails never sees your password. For Outlook.com, Hotmail, Live and Microsoft 365 addresses.")}
                         <Show when=move || !providers.with(|p| p.iter().any(|x| x == "microsoft"))>
-                            " " {t("This copy of emails needs a Microsoft client ID, entered first in")} " " {settings_link} "."
+                            " " {t("This copy of emails was built without a Microsoft client ID, so it cannot sign in to Outlook.")}
                         </Show>
                     </p>
                 </Show>
@@ -416,7 +415,7 @@ pub fn AddAccount() -> impl IntoView {
                         {t("Your browser opens so you can sign in with Google. emails never sees your password.")} " "
                         {t("Google then asks you to allow emails to read, send and manage your Gmail.")}
                         <Show when=move || !google_sign_in_available()>
-                            " " {t("This copy of emails needs a Google client ID, entered first in")} " " {settings_link} "."
+                            " " {t("This copy of emails was built without a Google client ID: use an app password.")}
                         </Show>
                         " "
                         <button type="button" class="link-btn" on:click=move |_| {

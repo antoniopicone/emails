@@ -1,20 +1,40 @@
-node_modules
-dist
-src-tauri/target
-src-tauri/gen
-website/dist
-website/.astro
-stats/.wrangler
-*.log
-.DS_Store
-.claude/
+# Build output
+/dist/
+/ui/dist/
+/ui/target/
+/src-tauri/target/
+/src-tauri/gen/
+/release/
 
-# Never commit secrets: environment files, keys, Cloudflare state.
+# Dependencies and tool caches
+node_modules/
+__pycache__/
+*.pyc
+
+# Never commit secrets: environment files and keys
 .env*
-.dev.vars
 *.asc
 *.key
 *.pem
-.wrangler/
-ui/target
-ui/dist
+*.p12
+
+# Local data: mail databases and their backups
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+backup-*/
+
+# Logs, backups and editor or system files
+*.log
+*.bak
+*.bak-*
+*.orig
+*.rej
+*.swp
+*~
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.claude/

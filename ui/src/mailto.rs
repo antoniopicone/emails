@@ -1,4 +1,4 @@
-//! `mailto:` links found in mail open OpenWren's own composer, never another program.
+//! `mailto:` links found in mail open emails's own composer, never another program.
 //!
 //! The link is written by the sender, so only what a person can see and change before
 //! sending is taken: who it goes to, who is copied, the subject and the text. Everything

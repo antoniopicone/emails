@@ -15,6 +15,6 @@ fn main() {
         // Nothing else is running yet, so changing the environment is safe.
         unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
     }
-    openwren_lib::mark_start();
-    openwren_lib::run()
+    emails_lib::mark_start();
+    emails_lib::run()
 }

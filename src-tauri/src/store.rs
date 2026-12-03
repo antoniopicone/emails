@@ -22,6 +22,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0009_picked_files_time.sql"),
     include_str!("../migrations/0010_signature_html.sql"),
     include_str!("../migrations/0011_attachments_with_content_id.sql"),
+    include_str!("../migrations/0012_account_label.sql"),
 ];
 
 const PLAIN_HEADER: &[u8; 16] = b"SQLite format 3\0";
@@ -208,7 +209,7 @@ mod tests {
     const KEY: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
 
     fn temp_db(name: &str) -> std::path::PathBuf {
-        let path = std::env::temp_dir().join(format!("openwren-{name}-{}.db", std::process::id()));
+        let path = std::env::temp_dir().join(format!("emails-{name}-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
         path
     }

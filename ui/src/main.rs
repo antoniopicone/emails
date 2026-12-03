@@ -1,4 +1,4 @@
-//! The OpenWren interface, written in Rust and compiled to WebAssembly.
+//! The emails interface, written in Rust and compiled to WebAssembly.
 //! It runs in Tauri's web view and talks to the mail engine through `tauri.rs`.
 
 mod actions;
@@ -16,6 +16,7 @@ mod i18n;
 mod icons;
 #[allow(dead_code)]
 mod icons_gen;
+mod kinetic;
 mod mailto;
 mod message_list;
 mod model;

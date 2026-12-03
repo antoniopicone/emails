@@ -29,7 +29,7 @@ pub fn insert_account(conn: &Connection, address: &str, display_name: &str, kind
 
 pub fn list_accounts(conn: &Connection) -> Result<Vec<Account>> {
     let mut stmt = conn.prepare(
-        "SELECT a.id, a.address, a.display_name, a.kind, (SELECT value FROM settings WHERE key = 'auth_server_' || a.id), a.settings
+        "SELECT a.id, a.address, a.display_name, a.kind, (SELECT value FROM settings WHERE key = 'auth_server_' || a.id), a.settings, a.label
            FROM accounts a ORDER BY a.position, a.id",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -39,9 +39,22 @@ pub fn list_accounts(conn: &Connection) -> Result<Vec<Account>> {
             Ok(settings) if settings.kind() == "outlook" => "outlook".to_string(),
             _ => r.get(3)?,
         };
-        Ok(Account { id: r.get(0)?, address: r.get(1)?, display_name: r.get(2)?, kind, auth_server: r.get(4)? })
+        Ok(Account { id: r.get(0)?, address: r.get(1)?, display_name: r.get(2)?, label: r.get(6)?, kind, auth_server: r.get(4)? })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Change what the user may edit of an account: the name mail is sent under and the
+/// sidebar label. Both are trimmed; an empty label means the address is shown.
+pub fn update_account(conn: &Connection, account_id: i64, display_name: &str, label: &str) -> Result<()> {
+    let changed = conn.execute(
+        "UPDATE accounts SET display_name = ?1, label = ?2 WHERE id = ?3",
+        params![display_name.trim(), label.trim(), account_id],
+    )?;
+    if changed == 0 {
+        return Err(crate::error::Error("That account no longer exists.".into()));
+    }
+    Ok(())
 }
 
 /// Put the accounts in the given order. Accounts that are not named keep their place after them.
@@ -832,18 +845,30 @@ pub fn account_folders(conn: &Connection, account_id: i64) -> Result<Vec<(i64, S
 
 // ---------- conversations, categories, snooze ----------
 
+/// The conversation's rows. The messages are found through the thread index first: written
+/// as a condition on the joined rows, SQLite walks the whole mailbox instead, half a second
+/// on a large one.
+fn thread_sql() -> String {
+    format!(
+        "{SUMMARY} WHERE m.id IN (SELECT id FROM messages INDEXED BY messages_by_thread_key WHERE account_id = ?2 AND thread_key = ?3)
+            AND (m.id = ?1 OR f.role NOT IN ('trash', 'junk', 'drafts'))
+          ORDER BY m.date, m.id"
+    )
+}
+
 /// Every message of the conversation `id` belongs to, itself included, oldest
 /// first, across folders (so your own replies in Sent appear), leaving out
 /// Deleted, Junk and Drafts. A message filed in several folders (Gmail labels)
 /// is listed once.
 pub fn thread_messages(conn: &Connection, id: i64) -> Result<Vec<MessageSummary>> {
-    let sql = format!(
-        "{SUMMARY} WHERE (m.id = ?1 OR f.role NOT IN ('trash', 'junk', 'drafts'))
-            AND (m.account_id, m.thread_key) = (SELECT account_id, thread_key FROM messages WHERE id = ?1 AND thread_key IS NOT NULL)
-          ORDER BY m.date, m.id"
-    );
-    let mut stmt = conn.prepare(&sql)?;
-    let all: Vec<MessageSummary> = stmt.query_map([id], summary)?.collect::<rusqlite::Result<_>>()?;
+    let Some((account_id, key)) = conn
+        .query_row("SELECT account_id, thread_key FROM messages WHERE id = ?1 AND thread_key IS NOT NULL", [id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+        .optional()?
+    else {
+        return Ok(Vec::new());
+    };
+    let mut stmt = conn.prepare(&thread_sql())?;
+    let all: Vec<MessageSummary> = stmt.query_map(params![id, account_id, key], summary)?.collect::<rusqlite::Result<_>>()?;
     // Copies of one message share sender, date and subject. Keep the open one, else the first.
     let same = |a: &MessageSummary, b: &MessageSummary| a.date == b.date && a.from_address == b.from_address && a.subject == b.subject;
     let mut out: Vec<MessageSummary> = Vec::new();
@@ -1103,6 +1128,28 @@ mod tests {
         reorder_accounts(&mut conn, &[ids[1], ids[2]]).unwrap();
         let new = insert_account(&conn, "d@example.test", "d", "imap", &AccountSettings::default()).unwrap();
         assert_eq!(order(&conn), [ids[1], ids[2], ids[0], new]);
+    }
+
+    #[test]
+    fn a_conversation_is_found_without_walking_the_mailbox() {
+        let conn = crate::store::open_in_memory().unwrap();
+        let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {}", thread_sql())).unwrap();
+        let plan: Vec<String> = stmt.query_map(params![1, 1, "k"], |r| r.get(3)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+        assert!(plan.iter().any(|step| step.contains("messages_by_thread_key")), "{plan:?}");
+        assert!(plan.iter().all(|step| !step.starts_with("SCAN")), "{plan:?}");
+    }
+
+    #[test]
+    fn an_account_can_be_given_a_label_and_a_sender_name() {
+        let conn = crate::store::open_in_memory().unwrap();
+        let id = insert_account(&conn, "a@example.test", "A", "imap", &AccountSettings::default()).unwrap();
+        assert_eq!(list_accounts(&conn).unwrap()[0].label, "");
+        update_account(&conn, id, " Ann Lee ", "  Personal ").unwrap();
+        let a = &list_accounts(&conn).unwrap()[0];
+        assert_eq!((a.display_name.as_str(), a.label.as_str(), a.address.as_str()), ("Ann Lee", "Personal", "a@example.test"));
+        update_account(&conn, id, "Ann Lee", "").unwrap();
+        assert_eq!(list_accounts(&conn).unwrap()[0].label, "");
+        assert!(update_account(&conn, id + 100, "x", "y").is_err());
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Synthetic mail for benchmarks. The app itself never calls this.
+//! Synthetic mail for tests of a well-filled mailbox. The app itself never calls this.
 //!
 //! The mail is generated from a fixed seed, so every run and every machine
 //! gets the same mailbox: same senders, subjects, dates and text.
@@ -74,7 +74,7 @@ pub fn fill(conn: &mut Connection, account_id: i64, folder_id: i64, count: usize
                 to_addresses: "Katy Reid <katy@work.test>".into(),
                 subject,
                 date: Some(now - (i as i64 * span / count.max(1) as i64)),
-                message_id: Some(format!("bench-{i}@openwren.test")),
+                message_id: Some(format!("bench-{i}@emails.test")),
                 focused: !bulk,
                 ..Header::default()
             };

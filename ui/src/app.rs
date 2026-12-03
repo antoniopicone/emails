@@ -16,7 +16,7 @@ use crate::settings::Settings;
 use crate::store::{use_store, Dialog, ReplyKind, Store};
 
 /// Where the source code lives.
-pub const REPOSITORY: &str = "https://github.com/VinceGHER/openwren";
+pub const REPOSITORY: &str = "https://github.com/antoniopicone/emails";
 
 /// The CSS font list for a choice; `desktop` is the desktop's own font name, when known.
 pub fn font_stack(choice: &str, desktop: &str) -> String {

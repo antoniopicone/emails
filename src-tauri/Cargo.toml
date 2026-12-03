@@ -7,7 +7,7 @@ edition = "2021"
 rust-version = "1.77.2"
 
 [lib]
-name = "openwren_lib"
+name = "emails_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
@@ -43,14 +43,6 @@ tauri-plugin-single-instance = "2.4.5"
 # Start at login. Linux writes its own autostart entry (src/autostart.rs).
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 tauri-plugin-autostart = "2"
-
-[dev-dependencies]
-# For the test that checks published updates against the update key.
-minisign-verify = "0.2"
-
-[[bench]]
-name = "engine"
-harness = false
 
 # Smaller and faster release builds: whole-program optimisation, one code unit, no symbols.
 [profile.release]

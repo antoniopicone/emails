@@ -1,5 +1,5 @@
 #!/bin/sh
-# Add OpenWren, with its logo, to the applications menu and dock of the current
+# Add emails, with its logo, to the applications menu and dock of the current
 # user. It starts the release build in this folder (`pnpm tauri build` first).
 # Installing the .deb package does the same for all users; this needs no sudo.
 # Run with "remove" to undo.
@@ -11,7 +11,7 @@ entry="$data/applications/emails.desktop"
 if [ "$1" = "remove" ]; then
   rm -f "$entry" "$data"/icons/hicolor/*/apps/emails.png
   # Refresh the indexes too: a stale one keeps pointing the desktop at the removed
-  # icons, which hides the icon of a packaged OpenWren installed later.
+  # icons, which hides the icon of a packaged emails installed later.
   update-desktop-database "$data/applications" 2>/dev/null || true
   gtk-update-icon-cache -q -f -t "$data/icons/hicolor" 2>/dev/null || true
   echo "Launcher removed."

@@ -9,7 +9,8 @@ pub mod model;
 pub mod oauth;
 pub mod parse;
 pub mod rules;
-pub mod sample_data;
+#[cfg(test)]
+mod sample_data;
 pub mod search;
 pub mod smtp;
 pub mod status;
@@ -30,7 +31,7 @@ use imap::Session;
 use model::*;
 use tauri_plugin_notification::NotificationExt;
 
-const KEYRING_SERVICE: &str = "OpenWren";
+const KEYRING_SERVICE: &str = "emails";
 
 static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
@@ -56,14 +57,14 @@ fn show_window_once(app: &AppHandle) {
 /// hidden web view draws none.
 #[tauri::command]
 fn interface_ready(app: AppHandle) {
-    if let (Some(_), Some(started)) = (std::env::var_os("OPENWREN_TIMING"), STARTED.get()) {
-        eprintln!("openwren-interface-ms {}", started.elapsed().as_millis());
+    if let (Some(_), Some(started)) = (std::env::var_os("EMAILS_TIMING"), STARTED.get()) {
+        eprintln!("emails-interface-ms {}", started.elapsed().as_millis());
     }
     show_window_once(&app);
 }
 
 /// The interface calls this once, right after it has drawn the first message list.
-/// With `OPENWREN_TIMING` set it prints how long start-up took; `OPENWREN_TIMING=exit`
+/// With `EMAILS_TIMING` set it prints how long start-up took; `EMAILS_TIMING=exit`
 /// also quits, so a script can measure many starts in a row. Otherwise it does nothing.
 #[tauri::command]
 fn mark_ready(app: AppHandle) {
@@ -71,20 +72,20 @@ fn mark_ready(app: AppHandle) {
     if DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
         return;
     }
-    let Some(mode) = std::env::var_os("OPENWREN_TIMING") else { return };
+    let Some(mode) = std::env::var_os("EMAILS_TIMING") else { return };
     if let Some(started) = STARTED.get() {
-        eprintln!("openwren-ready-ms {}", started.elapsed().as_millis());
+        eprintln!("emails-ready-ms {}", started.elapsed().as_millis());
     }
     if mode == "exit" {
         app.exit(0);
     }
 }
 
-// The app was called OpenLook at first. What it stored under that name is adopted on first start.
-const OLD_KEYRING_SERVICE: &str = "OpenLook";
-const OLD_DATA_DIR: &str = "org.openlook.app";
-const OLD_DATABASE: &str = "openlook.db";
-const DATABASE: &str = "openwren.db";
+// What the app stored under its earlier name is adopted on first start.
+const OLD_KEYRING_SERVICE: &str = "OpenWren";
+const OLD_DATA_DIR: &str = "org.openwren.app";
+const OLD_DATABASE: &str = "openwren.db";
+const DATABASE: &str = "emails.db";
 
 /// Move the data folder of the app's earlier name into place, database included.
 fn adopt_old_data(dir: &std::path::Path) {
@@ -109,7 +110,8 @@ fn adopt_old_secret(user: &str) {
         return;
     }
     if let Ok(secret) = old.get_password() {
-        if new.set_password(&secret).is_ok() {
+        // The old entry goes only once the new one reads back: it may hold the database's key.
+        if new.set_password(&secret).is_ok() && new.get_password().is_ok_and(|saved| saved == secret) {
             let _ = old.delete_credential();
         }
     }
@@ -210,7 +212,7 @@ fn built_in(value: Option<&'static str>) -> Option<String> {
     value.map(str::trim).filter(|v| !v.is_empty()).map(String::from)
 }
 
-/// What OpenWren signs in to a provider with: the client ID entered in Settings, or else the built-in one.
+/// What emails signs in to a provider with: a client ID stored by an earlier version, or else the built-in one.
 fn oauth_config(db: &Db, provider: Provider) -> Result<oauth::Config> {
     let conn = db::lock(db);
     let setting = |key: &str| -> Result<Option<String>> { Ok(db::get_setting(&conn, key)?.map(|v| v.trim().to_string()).filter(|v| !v.is_empty())) };
@@ -219,16 +221,16 @@ fn oauth_config(db: &Db, provider: Provider) -> Result<oauth::Config> {
             let (id, secret) = match setting("google_client_id")? {
                 Some(id) => (id, setting("google_client_secret")?.unwrap_or_default()),
                 None => (
-                    built_in(option_env!("OPENWREN_GOOGLE_CLIENT_ID")).ok_or(Error("Enter your Google client ID in Settings, under Accounts, first.".into()))?,
-                    built_in(option_env!("OPENWREN_GOOGLE_CLIENT_SECRET")).unwrap_or_default(),
+                    built_in(option_env!("EMAILS_GOOGLE_CLIENT_ID")).ok_or(Error("This copy of emails was built without a Google client ID. Use an app password instead.".into()))?,
+                    built_in(option_env!("EMAILS_GOOGLE_CLIENT_SECRET")).unwrap_or_default(),
                 ),
             };
             Ok(oauth::Config::google(id, secret))
         }
         Provider::Microsoft => {
             let id = setting("microsoft_client_id")?
-                .or_else(|| built_in(option_env!("OPENWREN_MICROSOFT_CLIENT_ID")))
-                .ok_or(Error("This copy of emails has no Microsoft client ID. Enter one in Settings, under Accounts, first.".into()))?;
+                .or_else(|| built_in(option_env!("EMAILS_MICROSOFT_CLIENT_ID")))
+                .ok_or(Error("This copy of emails was built without a Microsoft client ID (EMAILS_MICROSOFT_CLIENT_ID).".into()))?;
             Ok(oauth::Config::microsoft(id))
         }
     }
@@ -450,8 +452,21 @@ fn reorder_accounts(state: State<'_, AppState>, ids: Vec<i64>) -> Result<()> {
     db::reorder_accounts(&mut db::lock(&state.db), &ids)
 }
 
+/// Edit an account's sender name and its sidebar label.
 #[tauri::command]
-fn list_folders(state: State<'_, AppState>) -> Result<Vec<Folder>> {
+fn update_account(app: AppHandle, state: State<'_, AppState>, id: i64, display_name: String, label: String) -> Result<()> {
+    if label.chars().count() > 40 || display_name.chars().count() > 100 {
+        return Err(Error("That name is too long.".into()));
+    }
+    db::update_account(&db::lock(&state.db), id, &display_name, &label)?;
+    let _ = app.emit("mail-changed", id);
+    Ok(())
+}
+
+// Reading commands are `async` so they run off the thread that draws the window: a
+// synchronous command freezes it for as long as the database takes.
+#[tauri::command]
+async fn list_folders(state: State<'_, AppState>) -> Result<Vec<Folder>> {
     db::list_folders(&db::lock(&state.reader))
 }
 
@@ -521,7 +536,7 @@ fn save_draft(app: AppHandle, state: State<'_, AppState>, id: Option<i64>, accou
             let (address, _, _) = db::account_identity(&conn, account_id)?;
             let mut bytes = [0u8; 16];
             getrandom::fill(&mut bytes).map_err(|e| Error(format!("No random numbers available: {e}")))?;
-            format!("{}@{}", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>(), address.rsplit('@').next().unwrap_or("openwren.local"))
+            format!("{}@{}", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>(), address.rsplit('@').next().unwrap_or("emails.local"))
         }
     };
     let saved = db::save_draft(&conn, id, account_id, &content, &message_id, now())?;
@@ -679,17 +694,17 @@ async fn unsubscribe(app: AppHandle, state: State<'_, AppState>, id: i64) -> Res
 }
 
 #[tauri::command]
-fn list_messages(state: State<'_, AppState>, folder_id: i64, focused: Option<bool>, limit: u32, offset: u32, only: Option<String>) -> Result<Vec<MessageSummary>> {
+async fn list_messages(state: State<'_, AppState>, folder_id: i64, focused: Option<bool>, limit: u32, offset: u32, only: Option<String>) -> Result<Vec<MessageSummary>> {
     db::list_filtered(&db::lock(&state.reader), folder_id, focused, only.as_deref(), limit.min(500), offset, now())
 }
 
 #[tauri::command]
-fn list_pinned(state: State<'_, AppState>, folder_id: i64, focused: Option<bool>) -> Result<Vec<MessageSummary>> {
+async fn list_pinned(state: State<'_, AppState>, folder_id: i64, focused: Option<bool>) -> Result<Vec<MessageSummary>> {
     db::list_pinned(&db::lock(&state.reader), folder_id, focused)
 }
 
 #[tauri::command]
-fn search_messages(state: State<'_, AppState>, query: String, filters: SearchFilters) -> Result<Vec<MessageSummary>> {
+async fn search_messages(state: State<'_, AppState>, query: String, filters: SearchFilters) -> Result<Vec<MessageSummary>> {
     db::search(&db::lock(&state.reader), &query, &filters, chrono::Utc::now(), 300)
 }
 
@@ -826,7 +841,7 @@ fn undo_moves(app: AppHandle, state: State<'_, AppState>, ops: Vec<i64>) -> Resu
 }
 
 #[tauri::command]
-fn thread_messages(state: State<'_, AppState>, id: i64) -> Result<Vec<MessageSummary>> {
+async fn thread_messages(state: State<'_, AppState>, id: i64) -> Result<Vec<MessageSummary>> {
     db::thread_messages(&db::lock(&state.reader), id)
 }
 
@@ -937,7 +952,7 @@ async fn add_account(app: AppHandle, state: State<'_, AppState>, account: NewAcc
     let id = db::insert_account(&db::lock(&state.db), &address, account.display_name.trim(), kind, &settings)?;
     return_session(&state, id, session).await;
     spawn_account(app, id);
-    Ok(Account { id, address, display_name: account.display_name.trim().to_string(), kind: kind.into(), auth_server: None })
+    Ok(Account { id, address, display_name: account.display_name.trim().to_string(), kind: kind.into(), label: String::new(), auth_server: None })
 }
 
 /// Remove an account, its local mail and its saved password. Nothing changes on the server.
@@ -1287,7 +1302,7 @@ async fn oauth_sign_in(app: AppHandle, state: State<'_, AppState>, provider: Pro
     state.tokens.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(id, (tokens.access_token, now() + tokens.expires_in));
     return_session(&state, id, session).await;
     spawn_account(app, id);
-    Ok(Account { id, address, display_name: display_name.trim().to_string(), kind: kind.into(), auth_server: None })
+    Ok(Account { id, address, display_name: display_name.trim().to_string(), kind: kind.into(), label: String::new(), auth_server: None })
 }
 
 // ---------- settings, rules, files ----------
@@ -1301,9 +1316,9 @@ fn get_setting(state: State<'_, AppState>, key: String) -> Result<Option<String>
 /// trust anchors (`auth_server_*` decides whose sender checks count) or bookkeeping (`stats_*`):
 /// a compromised web view must not be able to rewrite them.
 const UI_SETTINGS: &[&str] = &[
-    "blocked_senders", "block_trackers", "body_days", "brand_logos", "close_to_tray", "density", "focused_inbox", "font",
-    "google_client_id", "google_client_secret", "image_senders", "language", "microsoft_client_id", "notifications", "onboarded",
-    "phishing_warnings", "seen_version", "start_at_login", "text_size", "theme", "thread_collapsed", "time_format", "undo_seconds",
+    "blocked_senders", "block_trackers", "body_days", "brand_logos", "close_to_tray", "collapsed_accounts", "density", "focused_inbox", "font",
+    "google_client_id", "google_client_secret", "image_senders", "inboxes_expanded", "language", "microsoft_client_id", "notifications", "onboarded",
+    "phishing_warnings", "remote_images", "seen_version", "start_at_login", "text_size", "theme", "thread_collapsed", "time_format", "undo_seconds",
 ];
 
 /// Longest value the interface may store in one setting (lists of senders included).
@@ -1440,7 +1455,7 @@ fn open_link(app: AppHandle, url: String) -> Result<()> {
     app.opener().open_url(parsed.as_str(), None::<&str>).map_err(|e| Error(format!("Could not open the browser: {e}")))
 }
 
-/// Only web addresses go to the browser. A `mailto:` link opens OpenWren's own composer
+/// Only web addresses go to the browser. A `mailto:` link opens emails's own composer
 /// instead (the interface does that), because some system mail programs act on link
 /// parameters such as `attach=` and would attach local files the sender named.
 fn web_link(url: &str) -> Result<reqwest::Url> {
@@ -1464,7 +1479,7 @@ async fn message_source(state: State<'_, AppState>, id: i64) -> Result<String> {
     Ok(text)
 }
 
-/// File types OpenWren hands to another program: documents, pictures, sound, video
+/// File types emails hands to another program: documents, pictures, sound, video
 /// and archives. The name and content of an attachment are chosen by the sender, so
 /// everything else (programs, scripts, web pages, installers, files without a type)
 /// can only be saved, never opened from here. Old Office formats (`.doc`, `.xls`, `.ppt`)
@@ -1578,7 +1593,7 @@ fn remove_old_opened_attachments(app: &AppHandle) {
 }
 
 /// Open one attachment in the program this computer uses for its type.
-/// The file is written to a private temporary folder that is emptied when OpenWren starts.
+/// The file is written to a private temporary folder that is emptied when emails starts.
 #[tauri::command]
 async fn open_attachment(app: AppHandle, state: State<'_, AppState>, id: i64, index: usize, name: String) -> Result<()> {
     use tauri_plugin_opener::OpenerExt;
@@ -1708,7 +1723,7 @@ mod tests {
 
     #[test]
     fn opened_attachments_are_private_from_the_start() {
-        let base = std::env::temp_dir().join(format!("openwren-test-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("emails-test-{}", std::process::id()));
         let dir = base.join("opened-attachments").join("1-0");
         let path = dir.join("letter.pdf");
         super::write_private(&dir, &path, b"secret").unwrap();
@@ -1774,7 +1789,7 @@ pub fn run() {
     #[cfg(not(target_os = "linux"))]
     let builder = builder.plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec![autostart::HIDDEN])));
     builder
-        // Starting OpenWren again shows the window of the one already running.
+        // Starting emails again shows the window of the one already running.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show_window(app)))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -1844,7 +1859,7 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Closing the window keeps OpenWren in the tray, so new mail is still announced.
+            // Closing the window keeps emails in the tray, so new mail is still announced.
             let tauri::WindowEvent::CloseRequested { api, .. } = event else { return };
             let app = window.app_handle();
             let state = app.state::<AppState>();
@@ -1879,6 +1894,7 @@ pub fn run() {
             add_account,
             remove_account,
             reorder_accounts,
+            update_account,
             sync_now,
             send_message,
             cancel_send,

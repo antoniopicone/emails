@@ -1,6 +1,6 @@
 /// The sign-in client IDs built into the app. CI sets them in the environment; for a local
 /// build they may also come from an untracked `.env` file at the repository root.
-const CLIENT_KEYS: [&str; 3] = ["OPENWREN_GOOGLE_CLIENT_ID", "OPENWREN_GOOGLE_CLIENT_SECRET", "OPENWREN_MICROSOFT_CLIENT_ID"];
+const CLIENT_KEYS: [&str; 3] = ["EMAILS_GOOGLE_CLIENT_ID", "EMAILS_GOOGLE_CLIENT_SECRET", "EMAILS_MICROSOFT_CLIENT_ID"];
 
 fn main() {
     let dotenv = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.env");

@@ -1,4 +1,4 @@
-/* OpenWren's look. One accent, #256EF3, with a pale tint of it for fills; warm neutral greys. */
+/* emails's look. One accent, #256EF3, with a pale tint of it for fills; warm neutral greys. */
 
 @font-face {
   font-family: "Inter Variable";
@@ -198,7 +198,16 @@ details summary { cursor: pointer; }
 .compose-btn:hover { filter: brightness(0.97); }
 .folder-scroll { display: flex; flex-direction: column; gap: 1px; flex: 1; min-height: 0; overflow-y: auto; margin: 0 -10px; padding: 0 10px; }
 .account-folders { display: flex; flex-direction: column; gap: 1px; flex: none; }
-.account-label { padding: 20px 10px 6px; font-size: 12px; color: var(--text3); }
+.account-label { display: flex; align-items: center; gap: 4px; width: 100%; margin-top: 14px; padding: 6px 10px; border-radius: 8px; font-size: 12px; color: var(--text3); }
+.all-inboxes { display: flex; align-items: center; gap: 2px; flex: none; }
+.all-inboxes .folder-row { flex: 1; min-width: 0; }
+.expander { display: flex; padding: 6px; border-radius: 8px; color: var(--text3); flex: none; }
+.expander:hover { background: var(--hover); color: var(--text); }
+.sub-inboxes { display: flex; flex-direction: column; gap: 1px; padding-left: 18px; flex: none; }
+.sender-address { color: var(--text3); border-radius: 4px; user-select: text; }
+.sender-address:hover { color: var(--brand); text-decoration: underline; }
+.account-label:hover { background: var(--hover); color: var(--text2); }
+.account-label .count { margin-left: auto; }
 .folder-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 10px; border-radius: 8px; color: var(--text2); flex: none; text-align: left; }
 .folder-row:hover { background: var(--hover); }
 .folder-row.selected { background: var(--sel); color: var(--text); }
@@ -237,6 +246,7 @@ details summary { cursor: pointer; }
 .search { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px; border-radius: 8px; background: var(--canvas); }
 .search:focus-within, .search.active { background: var(--card); box-shadow: 0 0 0 1px var(--line); }
 .search input { flex: 1; min-width: 0; background: transparent; border: 0; }
+.search input:focus-visible { outline: none; }
 .search input::placeholder { color: var(--text3); }
 .search .kbd { flex: none; font-size: 11px; color: var(--text3); }
 .search .clear { flex: none; color: var(--text3); display: flex; }
@@ -271,6 +281,7 @@ details summary { cursor: pointer; }
 .reading { display: flex; flex-direction: column; flex: 1; min-width: 0; overflow-y: auto; background: var(--card); padding: 12px 28px 20px; }
 .reading.centered { align-items: center; justify-content: center; gap: 12px; padding: 0 24px; text-align: center; color: var(--text2); }
 .reading.centered .big { color: var(--text); }
+.reading.centered .hint-big { font-size: 20px; }
 .narrow { max-width: 28rem; }
 .message-tools { display: flex; align-items: center; gap: 2px; margin: 0 0 10px -6px; color: var(--text2); flex: none; }
 .subject { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; font-size: 23px; font-weight: 400; line-height: 1.35; }
@@ -382,8 +393,12 @@ button.tool-text:hover { background: var(--hover); }
 .account-row.dragging { opacity: 0.5; }
 .grip { display: flex; padding: 6px; border-radius: 6px; color: var(--text3); cursor: grab; flex: none; }
 .grip:hover { background: var(--hover); color: var(--text); }
-.advanced { margin-top: 24px; }
-.advanced .small { margin: 4px 0 8px; }
+.account-tag { margin-right: 8px; padding: 1px 8px; border-radius: 999px; background: var(--soft); color: var(--on-soft); font-size: 12px; }
+.account-edit { margin: -2px 0 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--canvas); }
+.privacy-note { margin-top: 8px; }
+.folder-scroll .scroll-body { display: flex; flex-direction: column; gap: 1px; }
+.list-scroll, .folder-scroll, .reading { overscroll-behavior: contain; }
+.reading > .scroll-body { display: flex; flex-direction: column; flex: 1 0 auto; min-width: 0; }
 .boxed { margin-bottom: 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; }
 .boxed-list { border: 1px solid var(--border); border-radius: 10px; }
 .boxed-list > * + * { border-top: 1px solid var(--border); }

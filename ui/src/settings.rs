@@ -100,6 +100,25 @@ fn Accounts() -> impl IntoView {
     let error = RwSignal::new(String::new());
     let dragged: RwSignal<Option<i64>> = RwSignal::new(None);
     let over: RwSignal<Option<i64>> = RwSignal::new(None);
+    // The account being edited, with what its two fields hold.
+    let editing: RwSignal<Option<i64>> = RwSignal::new(None);
+    let label_text = RwSignal::new(String::new());
+    let name_text = RwSignal::new(String::new());
+    let saving = RwSignal::new(false);
+    let save = move |id: i64| {
+        error.set(String::new());
+        saving.set(true);
+        spawn_local(async move {
+            match api::update_account(id, name_text.get_untracked().trim(), label_text.get_untracked().trim()).await {
+                Ok(()) => {
+                    editing.set(None);
+                    store.refresh().await;
+                }
+                Err(e) => error.set(e),
+            }
+            saving.set(false);
+        });
+    };
 
     let remove = move |id: i64| {
         error.set(String::new());
@@ -136,14 +155,6 @@ fn Accounts() -> impl IntoView {
             store.refresh().await;
         });
     };
-    let setting_input = move |id: &'static str,
-                              key: &'static str,
-                              placeholder: &'static str,
-                              password: bool| {
-        view! {
-            <input id=id type=if password { "password" } else { "text" } class="box" autocomplete="off" placeholder=placeholder prop:value=move || store.setting(key).unwrap_or_default() on:input=move |e| store.set_setting(key, &value_of(&e)) />
-        }
-    };
     let many = move || store.accounts.with(|a| a.len() > 1);
     let rows = move || {
         store
@@ -155,7 +166,7 @@ fn Accounts() -> impl IntoView {
     };
 
     view! {
-        <For each=rows key=|item| (item.0, item.1.id, item.1.auth_server.clone()) let:item>
+        <For each=rows key=|item| (item.0, item.1.id, item.1.auth_server.clone(), item.1.label.clone(), item.1.display_name.clone()) let:item>
             {
                 let (index, a) = item;
                 let id = a.id;
@@ -165,6 +176,7 @@ fn Accounts() -> impl IntoView {
                     _ => "IMAP",
                 };
                 let address = a.address.clone();
+                let (label, display_name) = (a.label.clone(), a.display_name.clone());
                 view! {
                     <div
                         class=move || format!("account-row {} {}", if over.get() == Some(id) && dragged.get() != Some(id) { "over" } else { "" }, if dragged.get() == Some(id) { "dragging" } else { "" })
@@ -218,7 +230,10 @@ fn Accounts() -> impl IntoView {
                             </button>
                         </Show>
                         <div class="grow">
-                            <div class="selectable truncate">{a.address.clone()}</div>
+                            <div class="selectable truncate">
+                                {(!label.is_empty()).then(|| view! { <span class="account-tag">{label.clone()}</span> })}
+                                {a.address.clone()}
+                            </div>
                             <div class="truncate small muted">
                                 {kind}
                                 {move || store.progress.with(|p| p.get(&id).map(|p| format!(" · {}", status_text(Some(p)))))}
@@ -230,6 +245,18 @@ fn Accounts() -> impl IntoView {
                                 }}
                             </div>
                         </div>
+                        {
+                            let (label, display_name) = (label.clone(), display_name.clone());
+                            let name = a.address.clone();
+                            view! {
+                                <IconButton label=tf("Edit {{name}}", &[("name", &name)]) icon=icons::PENCIL size=18 on_click=move |_| {
+                                    label_text.set(label.clone());
+                                    name_text.set(display_name.clone());
+                                    error.set(String::new());
+                                    editing.set(if editing.get_untracked() == Some(id) { None } else { Some(id) });
+                                } />
+                            }
+                        }
                         {move || {
                             if removing.get() == Some(id) {
                                 view! { <span class="small muted" role="status">{t("Removing…")}</span> }.into_any()
@@ -245,6 +272,23 @@ fn Accounts() -> impl IntoView {
                             }
                         }}
                     </div>
+                    <Show when=move || editing.get() == Some(id)>
+                        <form class="account-edit" on:submit=move |e: ev::SubmitEvent| {
+                            e.prevent_default();
+                            save(id);
+                        }>
+                            <label class="caption" for=format!("label-{id}")>{t("Label")}</label>
+                            <input id=format!("label-{id}") type="text" class="box" maxlength="40" autocomplete="off" placeholder=t("Personal, University, Work…") prop:value=move || label_text.get() on:input=move |e| label_text.set(value_of(&e)) />
+                            <p class="small faint">{t("Shown in the folder list in place of the address.")}</p>
+                            <label class="caption top-gap-small" for=format!("name-{id}")>{t("Your name")}</label>
+                            <input id=format!("name-{id}") type="text" class="box" maxlength="100" autocomplete="off" prop:value=move || name_text.get() on:input=move |e| name_text.set(value_of(&e)) />
+                            <p class="small faint">{t("Recipients see this as the sender's name.")}</p>
+                            <div class="row gap top-gap-small">
+                                <button type="submit" class="btn btn-primary small-btn" disabled=move || saving.get()>{t("Save")}</button>
+                                <Button class="small-btn" on_click=Callback::new(move |_| editing.set(None))>{t("Cancel")}</Button>
+                            </div>
+                        </form>
+                    </Show>
                 }
             }
         </For>
@@ -258,20 +302,6 @@ fn Accounts() -> impl IntoView {
         </p>
         <Problem text=error />
 
-        <details class="advanced">
-            <summary>{t("For advanced users: your own sign-in clients")}</summary>
-            <p class="small muted">{t("Client IDs for signing in to Gmail and Outlook in the browser. Most people never need these.")}</p>
-            <h3 class="sub-title">{t("Google sign-in")}</h3>
-            <p class="small muted">{t("Gmail needs a Google OAuth client of type \"Desktop app\" from your own Google Cloud project, with the Gmail API enabled. Paste its ID and secret here.")}</p>
-            <label class="caption" for="g-id">{t("Client ID")}</label>
-            {setting_input("g-id", "google_client_id", "1234567890-abc.apps.googleusercontent.com", false)}
-            <label class="caption top-gap" for="g-secret">{t("Client secret")}</label>
-            {setting_input("g-secret", "google_client_secret", "", true)}
-            <h3 class="sub-title">{t("Microsoft sign-in")}</h3>
-            <p class="small muted">{t("emails's own packages sign in to Outlook without this. To use your own app registration from Microsoft Entra instead, or in a copy you built yourself, paste its application (client) ID here.")}</p>
-            <label class="caption" for="ms-id">{t("Client ID")}</label>
-            {setting_input("ms-id", "microsoft_client_id", "00000000-0000-0000-0000-000000000000", false)}
-        </details>
     }
 }
 
@@ -751,13 +781,15 @@ fn Privacy() -> impl IntoView {
         <Note text="A warning appears when your mail server could not confirm the sender, when the sender's name claims to be a company the address does not belong to, when a link shows one site but leads to another, or when an address imitates ordinary letters with look-alike ones from another alphabet." />
         <Options label=t("Company logos for well-known senders") key="brand_logos" default="on" on_means_not_off=true options=on_off() />
         <Note text="The logos are part of emails, so nothing is looked up online. A logo appears only when the address belongs to that company and your mail server confirmed the sender; while emails is still learning which server that is, or if yours does no such checks, senders keep their initials." />
+        <Options label=t("Load pictures from the internet") key="remote_images" default="off" on_means_not_off=false options=on_off() />
+        <Note text="When on, pictures load as soon as a message opens and no button is shown above it. Senders can then tell that you opened their message." />
         <div class="sub-title">{t("Blocked senders")}</div>
         <p class="small muted">{t("Mail from these senders goes straight to Junk, without a notification. To block someone, right-click one of their messages and choose \"Block sender\". emails does the moving, so it happens while emails is running.")}</p>
         <SettingList key="blocked_senders" empty="Nobody is blocked." button="Unblock" domains=true />
         <div class="sub-title">{t("Senders whose images are always shown")}</div>
         <p class="small muted">{t("Pictures from the internet load without asking for these senders. Add one with \"Always from this sender\" above a message.")}</p>
         <SettingList key="image_senders" empty="No senders yet." button="Remove" />
-        <p class="small muted">{t("Always on: the mail database is encrypted, passwords stay in the system's password store, and pictures from the internet are loaded only when you ask.")}</p>
+        <p class="small muted">{t("Always on: the mail database is encrypted and passwords stay in the system's password store.")}</p>
     }
 }
 
@@ -988,7 +1020,7 @@ fn About() -> impl IntoView {
                 {info.map(|info| view! {
                     <div class="fact-row">
                         <span class="fact-name">{t("Mail database")}</span>
-                        <span class="selectable break">{format!("{}/openwren.db", info.data_dir)}</span>
+                        <span class="selectable break">{format!("{}/emails.db", info.data_dir)}</span>
                     </div>
                     <div class="fact-row">
                         <span class="fact-name">{t("Encryption")}</span>

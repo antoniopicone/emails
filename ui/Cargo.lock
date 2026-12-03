@@ -326,6 +326,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "emails-ui"
+version = "0.1.12"
+dependencies = [
+ "console_error_panic_hook",
+ "futures",
+ "js-sys",
+ "leptos",
+ "psl",
+ "serde",
+ "serde-wasm-bindgen",
+ "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "wasm-bindgen-test",
+ "web-sys",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -945,24 +963,6 @@ name = "oorandom"
 version = "11.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6790f58c7ff633d8771f42965289203411a5e5c68388703c06e14f24770b41e"
-
-[[package]]
-name = "openwren-ui"
-version = "0.1.12"
-dependencies = [
- "console_error_panic_hook",
- "futures",
- "js-sys",
- "leptos",
- "psl",
- "serde",
- "serde-wasm-bindgen",
- "serde_json",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "wasm-bindgen-test",
- "web-sys",
-]
 
 [[package]]
 name = "or_poisoned"

@@ -42,7 +42,7 @@ impl ServerSettings {
     }
 
     /// An error message, with a way out when a server on this computer sends a
-    /// certificate OpenWren does not accept. Mail bridges such as Proton Mail Bridge make
+    /// certificate emails does not accept. Mail bridges such as Proton Mail Bridge make
     /// their own certificate, and their connection never leaves this computer.
     pub fn explain_certificate_error(&self, message: String) -> crate::error::Error {
         if self.is_on_this_computer() && message.to_ascii_lowercase().contains("certificate") {
@@ -201,6 +201,8 @@ pub struct Account {
     pub id: i64,
     pub address: String,
     pub display_name: String,
+    /// Shown in the sidebar instead of the address; empty when the user gave none.
+    pub label: String,
     pub kind: String,
     /// The mail server whose sender checks this account trusts; None until enough mail has been seen.
     pub auth_server: Option<String>,

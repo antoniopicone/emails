@@ -34,6 +34,9 @@ pub async fn sign_in_providers() -> R<Vec<String>> {
 pub async fn remove_account(id: i64) -> R<()> {
     invoke("remove_account", &json!({ "id": id })).await
 }
+pub async fn update_account(id: i64, display_name: &str, label: &str) -> R<()> {
+    invoke("update_account", &json!({ "id": id, "displayName": display_name, "label": label })).await
+}
 pub async fn reorder_accounts(ids: &[i64]) -> R<()> {
     invoke("reorder_accounts", &json!({ "ids": ids })).await
 }

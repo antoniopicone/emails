@@ -9,6 +9,9 @@ pub struct Account {
     pub id: i64,
     pub address: String,
     pub display_name: String,
+    /// Shown in the sidebar in place of the address; empty when there is none.
+    #[serde(default)]
+    pub label: String,
     /// "gmail", "outlook" or "imap".
     pub kind: String,
     /// The mail server whose sender checks this account trusts; None until enough mail was seen.

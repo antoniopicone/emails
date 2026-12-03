@@ -88,7 +88,6 @@ fn absolute(path: &str) -> String {
 #[component]
 pub fn HtmlBody(
     html: String,
-    #[prop(optional)] note: Option<String>,
     sender: String,
     confirmed: bool,
 ) -> impl IntoView {
@@ -100,7 +99,9 @@ pub fn HtmlBody(
     let always =
         Memo::new(move |_| confirmed && !addr.is_empty() && trusted.with(|t| t.contains(&addr)));
     let once = RwSignal::new(false);
-    let images = move || once.get() || always.get();
+    // Settings, Privacy: load pictures from the internet without asking.
+    let load_all = Memo::new(move |_| store.setting("remote_images").as_deref() == Some("on"));
+    let images = move || load_all.get() || once.get() || always.get();
     let addr = address.clone();
     let set_always = move |on: bool| {
         let mut list = trusted.get_untracked();
@@ -139,7 +140,7 @@ pub fn HtmlBody(
         let family = if font == "system" {
             crate::app::font_stack("system", &system)
         } else {
-            "\"OpenWren Sans\", system-ui, sans-serif".to_string()
+            "\"Emails Sans\", system-ui, sans-serif".to_string()
         };
         let weight = if font == "system" && light { 300 } else { 400 };
         let size = store.setting("text_size").unwrap_or_else(|| "15".into());
@@ -154,7 +155,7 @@ pub fn HtmlBody(
             r#"<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src {img}; style-src 'unsafe-inline'; font-src {origin}; form-action 'none'; base-uri 'none'">
 <style>
-  @font-face {{ font-family: "OpenWren Sans"; src: url("{font_url}") format("woff2"); font-weight: 200 1000; }}
+  @font-face {{ font-family: "Emails Sans"; src: url("{font_url}") format("woff2"); font-weight: 200 1000; }}
   html, body {{ margin: 0; padding: 0; }}
   body {{ font: {weight} {size}px/1.6 {family}; color: #1f2328; background: #fff; padding: {padding}; overflow-wrap: anywhere; }}
   img {{ max-width: 100%; height: auto; }}
@@ -187,6 +188,7 @@ pub fn HtmlBody(
                 _ => {}
             }
         }
+        crate::kinetic::forward_wheel(&iframe);
         let Some(inner) = iframe.content_document() else {
             return;
         };
@@ -240,7 +242,7 @@ pub fn HtmlBody(
                     </span>
                 </div>
             </Show>
-            <Show when=move || remote && always.get()>
+            <Show when=move || remote && always.get() && !load_all.get()>
                 {
                     let set_always_off = set_always_off.clone();
                     view! {
@@ -251,7 +253,6 @@ pub fn HtmlBody(
                     }
                 }
             </Show>
-            {note.map(|n| view! { <p class="small faint pad-x">{n}</p> })}
             {move || {
                 let _ = shown.get();
                 view! {

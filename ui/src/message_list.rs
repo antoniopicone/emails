@@ -18,7 +18,7 @@ use crate::privacy::{auth_problem, name_problem};
 use crate::store::{subject_or_none, use_store, SelectMode};
 
 /// Drag-and-drop type for message ids dragged onto a folder.
-pub const DRAG_TYPE: &str = "application/x-openwren-messages";
+pub const DRAG_TYPE: &str = "application/x-emails-messages";
 
 /// A key that changes whenever anything shown in a row does, so only changed rows redraw.
 fn row_key(m: &MessageSummary) -> u64 {
@@ -74,6 +74,14 @@ fn Row(
     let time = short_time(&date, &dates::now());
     let menu_message = m.clone();
     let account_id = m.account_id;
+    // The prefetch waiting for the pointer to stay on this row.
+    let resting: StoredValue<Option<TimeoutHandle>> = StoredValue::new(None);
+    let clear_pending = move || {
+        if let Some(handle) = resting.try_get_value().flatten() {
+            handle.clear();
+        }
+    };
+    on_cleanup(clear_pending);
     let secondary = if query.is_empty() {
         if m.preview.is_empty() {
             "\u{a0}".to_string()
@@ -111,8 +119,13 @@ fn Row(
                     store.select_message(id, SelectMode::Single);
                 }
             }
-            // Pointing at a message gets it ready, so the click shows it at once.
-            on:mouseenter=move |_| store.prefetch(id)
+            // Resting on a message gets it ready, so the click shows it at once. Rows that only
+            // pass under the pointer while the list scrolls are left alone.
+            on:mouseenter=move |_| {
+                clear_pending();
+                resting.set_value(set_timeout_with_handle(move || store.prefetch(id), std::time::Duration::from_millis(120)).ok());
+            }
+            on:mouseleave=move |_| clear_pending()
         >
             <Avatar name=m.from_name.clone() address=m.from_address.clone() auth=m.auth.clone().unwrap_or_default() account_id=m.account_id />
             <div class="row-text">
@@ -252,6 +265,8 @@ fn sections(
 pub fn MessageList(width: Signal<i32>) -> impl IntoView {
     let store = use_store();
     let search = NodeRef::<html::Input>::new();
+    let scroller = NodeRef::<html::Div>::new();
+    scroller.on_load(|el| crate::kinetic::attach(el.into()));
     // Ctrl+K (or Ctrl+E, as in Outlook) jumps to search.
     let handle = window_event_listener(ev::keydown, move |e| {
         if modifier(&e) && matches!(e.key().to_lowercase().as_str(), "k" | "e") {
@@ -399,6 +414,7 @@ pub fn MessageList(width: Signal<i32>) -> impl IntoView {
                 }}
             </div>
             <div
+                node_ref=scroller
                 class="list-scroll"
                 role="listbox"
                 aria-multiselectable="true"
@@ -410,6 +426,7 @@ pub fn MessageList(width: Signal<i32>) -> impl IntoView {
                     }
                 }
             >
+                <div class="scroll-body">
                 <Show when=move || !drafts.with(Vec::is_empty)>
                     <div class="group-label">{t("Written here")}</div>
                     <For each=move || drafts.get() key=|d| (d.id, d.updated_at, d.subject.clone(), d.to.clone()) let:d>
@@ -439,6 +456,7 @@ pub fn MessageList(width: Signal<i32>) -> impl IntoView {
                 <Show when=move || !query.with(String::is_empty)>
                     <button type="button" class="link-btn center" on:click=move |_| store.search_server()>{t("Search the server for more")}</button>
                 </Show>
+                </div>
             </div>
             {move || {
                 menu.get().map(|(place, m)| {

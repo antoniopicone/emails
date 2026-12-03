@@ -83,7 +83,7 @@ pub struct Tokens {
 
 impl Tokens {
     /// The address the user signed in with, which is the name the mail server knows them by.
-    /// It can differ from the address typed in OpenWren: a Microsoft account made with a
+    /// It can differ from the address typed in emails: a Microsoft account made with a
     /// Gmail address signs in to its Outlook mailbox under that Gmail address.
     /// The note comes straight from the provider over TLS, so its signature is not checked.
     pub fn signed_in_as(&self) -> Option<String> {

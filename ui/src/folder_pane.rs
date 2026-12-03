@@ -119,9 +119,15 @@ fn FolderRow(
     }
 }
 
-/// An account: its address as a quiet label, its standard folders, the rest behind "More".
+/// The name an account goes by in the sidebar: its label, else its address.
+pub fn account_name(a: &crate::model::Account) -> String {
+    if a.label.trim().is_empty() { a.address.clone() } else { a.label.clone() }
+}
+
+/// An account: its name as a header that folds its folders away, its standard folders,
+/// the rest behind "More".
 #[component]
-fn AccountFolders(address: String, account_id: i64) -> impl IntoView {
+fn AccountFolders(name: String, address: String, account_id: i64) -> impl IntoView {
     let store = use_store();
     let folders = Memo::new(move |_| {
         store.folders.with(|f| {
@@ -140,24 +146,98 @@ fn AccountFolders(address: String, account_id: i64) -> impl IntoView {
                     .any(|x| x.role == "custom" && Some(x.id) == store.folder_id.get())
             })
     };
+    // Folded accounts are remembered, by id, between runs.
+    let folded = move || {
+        store
+            .setting("collapsed_accounts")
+            .is_some_and(|s| serde_json::from_str::<Vec<i64>>(&s).is_ok_and(|ids| ids.contains(&account_id)))
+    };
+    let toggle = move |_| {
+        let mut ids: Vec<i64> = store
+            .untracked_setting("collapsed_accounts")
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        if let Some(at) = ids.iter().position(|x| *x == account_id) {
+            ids.remove(at);
+        } else {
+            ids.push(account_id);
+        }
+        store.set_setting("collapsed_accounts", &serde_json::to_string(&ids).unwrap_or_default());
+    };
+    // A folded account still says how much waits in it.
+    let unread = move || folders.with(|f| f.iter().filter(|x| x.role == "inbox").map(|x| x.unread).sum::<i64>());
     view! {
         <section class="account-folders">
-            <p class="account-label truncate" title=address.clone()>{address.clone()}</p>
-            <For each=move || folders.get().into_iter().filter(|f| f.role != "custom") key=|f| (f.id, f.unread, f.favorite, f.name.clone()) let:f>
-                <FolderRow folder=f />
-            </For>
-            <Show when=move || folders.with(|f| f.iter().any(|x| x.role == "custom"))>
-                <button type="button" class="folder-row" aria-expanded=move || shown().to_string() on:click=move |_| open.set(!shown())>
-                    <Icon icon=icons::DOTS />
-                    {move || if shown() { t("Less") } else { t("More") }}
-                </button>
-            </Show>
-            <Show when=shown>
-                <For each=move || folders.get().into_iter().filter(|f| f.role == "custom") key=|f| (f.id, f.unread, f.favorite, f.name.clone()) let:f>
+            <button type="button" class="account-label" aria-expanded=move || (!folded()).to_string() title=address on:click=toggle>
+                {move || view! { <Icon icon=if folded() { icons::CHEVRON_RIGHT } else { icons::CHEVRON_DOWN } size=14 /> }}
+                <span class="truncate">{name}</span>
+                {move || (folded() && unread() > 0).then(|| view! { <span class="count">{unread()}</span> })}
+            </button>
+            <Show when=move || !folded()>
+                <For each=move || folders.get().into_iter().filter(|f| f.role != "custom") key=|f| (f.id, f.unread, f.favorite, f.name.clone()) let:f>
                     <FolderRow folder=f />
                 </For>
+                <Show when=move || folders.with(|f| f.iter().any(|x| x.role == "custom"))>
+                    <button type="button" class="folder-row" aria-expanded=move || shown().to_string() on:click=move |_| open.set(!shown())>
+                        <Icon icon=icons::DOTS />
+                        {move || if shown() { t("Less") } else { t("More") }}
+                    </button>
+                </Show>
+                <Show when=shown>
+                    <For each=move || folders.get().into_iter().filter(|f| f.role == "custom") key=|f| (f.id, f.unread, f.favorite, f.name.clone()) let:f>
+                        <FolderRow folder=f />
+                    </For>
+                </Show>
             </Show>
         </section>
+    }
+}
+
+/// "All inboxes", which opens to show each account's inbox and its unread count.
+#[component]
+fn AllInboxes() -> impl IntoView {
+    let store = use_store();
+    let expanded = move || store.setting("inboxes_expanded").as_deref() == Some("yes");
+    let all = move || {
+        let all = store.folders.with(|f| all_inboxes(f));
+        view! { <FolderRow folder=all /> }
+    };
+    // One row per account that has an inbox, in the order of the accounts.
+    let inboxes = move || {
+        let accounts = store.accounts.get();
+        store.folders.with(|folders| {
+            accounts
+                .iter()
+                .filter_map(|a| {
+                    folders
+                        .iter()
+                        .find(|f| f.account_id == a.id && f.role == "inbox")
+                        .map(|f| (f.clone(), account_name(a)))
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    view! {
+        <div class="all-inboxes">
+            {all}
+            <button
+                type="button"
+                class="expander"
+                aria-label=move || t("Show each inbox")
+                title=move || t("Show each inbox")
+                aria-expanded=move || expanded().to_string()
+                on:click=move |_| store.set_setting("inboxes_expanded", if expanded() { "no" } else { "yes" })
+            >
+                {move || view! { <Icon icon=if expanded() { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT } size=16 /> }}
+            </button>
+        </div>
+        <Show when=expanded>
+            <div class="sub-inboxes">
+                <For each=inboxes key=|item| (item.0.id, item.0.unread, item.1.clone()) let:item>
+                    <FolderRow folder=item.0 label=item.1 />
+                </For>
+            </div>
+        </Show>
     }
 }
 
@@ -306,11 +386,8 @@ fn SyncStatus() -> impl IntoView {
 #[component]
 pub fn FolderPane(width: Signal<i32>) -> impl IntoView {
     let store = use_store();
-    let busy = move || {
-        store
-            .progress
-            .with(|p| p.values().any(|p| p.phase != "idle" && p.phase != "error"))
-    };
+    let scroller = NodeRef::<leptos::html::Div>::new();
+    scroller.on_load(|el| crate::kinetic::attach(el.into()));
     // With several accounts, a folder name alone does not say whose it is.
     let favorites = Memo::new(move |_| {
         let accounts = store.accounts.get();
@@ -326,8 +403,8 @@ pub fn FolderPane(width: Signal<i32>) -> impl IntoView {
                             accounts
                                 .iter()
                                 .find(|a| a.id == f.account_id)
-                                .map(|a| a.address.as_str())
-                                .unwrap_or("")
+                                .map(account_name)
+                                .unwrap_or_default()
                         )
                     });
                     (f.clone(), owner)
@@ -339,30 +416,24 @@ pub fn FolderPane(width: Signal<i32>) -> impl IntoView {
         <nav class="folder-pane" style=move || format!("width:{}px", width.get()) aria-label=t("Folders")>
             <div class="pane-head">
                 <span class="app-name truncate">"emails"</span>
-                <button type="button" class="head-btn push" aria-label=t("Check for new mail") title=t("Check for new mail (F9)") on:click=move |_| store.sync_now()>
-                    {move || view! { <Icon icon=icons::REFRESH class=if busy() { "spin" } else { "" } /> }}
+                <button type="button" class="head-btn push" aria-label=t("New mail") title=t("New mail") on:click=move |_| store.compose(Default::default())>
+                    <Icon icon=icons::PENCIL />
                 </button>
                 <button type="button" class="head-btn" aria-label=t("Settings") title=t("Settings") on:click=move |_| store.open_dialog(Some(Dialog::Settings), None)>
                     <Icon icon=icons::SETTINGS />
                 </button>
             </div>
-            <button type="button" class="compose-btn" on:click=move |_| store.compose(Default::default())>
-                <Icon icon=icons::PENCIL />
-                {move || t("New mail")}
-            </button>
             // Only the folders scroll: the header above and the sync line below stay in place.
-            <div class="folder-scroll">
+            <div class="folder-scroll" node_ref=scroller>
+                <div class="scroll-body">
                 <Show when=move || !store.accounts.with(Vec::is_empty)>
-                    {move || {
-                        let all = store.folders.with(|f| all_inboxes(f));
-                        view! { <FolderRow folder=all /> }
-                    }}
+                    <AllInboxes />
                 </Show>
                 <For each=move || favorites.get() key=|item| (item.0.id, item.0.unread, item.1.clone()) let:item>
                     <FolderRow folder=item.0 label=item.1.unwrap_or_default() pinned=true />
                 </For>
-                <For each=move || store.accounts.get() key=|a| (a.id, a.address.clone()) let:a>
-                    <AccountFolders address=a.address account_id=a.id />
+                <For each=move || store.accounts.get() key=|a| (a.id, a.address.clone(), a.label.clone()) let:a>
+                    <AccountFolders name=account_name(&a) address=a.address account_id=a.id />
                 </For>
                 <Show when=move || store.ready.get() && store.accounts.with(Vec::is_empty)>
                     <button type="button" class="folder-row brand" on:click=move |_| store.open_dialog(Some(Dialog::AddAccount), None)>
@@ -370,6 +441,7 @@ pub fn FolderPane(width: Signal<i32>) -> impl IntoView {
                         {t("Add account")}
                     </button>
                 </Show>
+                </div>
             </div>
             <SyncStatus />
         </nav>

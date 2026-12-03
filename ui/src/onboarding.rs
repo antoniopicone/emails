@@ -1,4 +1,4 @@
-//! First-run welcome: what OpenWren is, add an account, pick the look, start.
+//! First-run welcome: what emails is, add an account, pick the look, start.
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
