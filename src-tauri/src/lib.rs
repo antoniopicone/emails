@@ -16,6 +16,7 @@ pub mod smtp;
 pub mod status;
 pub mod store;
 pub mod sync;
+mod webview;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -1834,6 +1835,9 @@ pub fn run() {
                 tokens: Default::default(),
                 credentials: Default::default(),
             });
+            if let Some(window) = app.get_webview_window("main") {
+                webview::deny_media(&window);
+            }
             match add_tray_icon(app) {
                 Ok(()) => app.state::<AppState>().tray.store(true, std::sync::atomic::Ordering::Relaxed),
                 Err(e) => eprintln!("No tray icon: {e}"), // the app works without one; closing the window then quits

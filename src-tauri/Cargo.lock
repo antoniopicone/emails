@@ -1117,6 +1117,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tokio",
  "tokio-rustls",
+ "webkit2gtk",
  "webpki-roots",
 ]
 

@@ -1080,13 +1080,14 @@ pub fn Settings() -> impl IntoView {
                         .collect_view()}
                 </nav>
                 <div class="settings-page">
-                    <div class="row bottom-gap">
+                    <div class="row settings-head">
                         <h2 class="page-title">{move || t(PAGES.iter().find(|p| p.0 == page.get()).map(|p| p.1).unwrap_or("Settings"))}</h2>
                         <IconButton label=t("Close settings") icon=icons::X size=20 class="push" on_click=move |_| close() />
                     </div>
+                    // Every page gets a scrolling area of its own, so none starts where another was left.
                     {move || {
                         let _ = i18n::language();
-                        match page.get() {
+                        let content = match page.get() {
                             "accounts" => view! { <Accounts /> }.into_any(),
                             "signatures" => view! { <Signatures /> }.into_any(),
                             "mail" => view! { <Mail /> }.into_any(),
@@ -1097,7 +1098,8 @@ pub fn Settings() -> impl IntoView {
                             "notifications" => view! { <Notifications /> }.into_any(),
                             "startup" => view! { <Startup /> }.into_any(),
                             _ => view! { <About /> }.into_any(),
-                        }
+                        };
+                        view! { <div class="settings-body">{content}</div> }
                     }}
                 </div>
             </div>
